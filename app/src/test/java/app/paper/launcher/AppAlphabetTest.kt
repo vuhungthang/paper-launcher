@@ -1,0 +1,150 @@
+package app.paper.launcher
+
+import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppSection
+import app.paper.launcher.core.LetterStripGeometry
+import app.paper.launcher.core.TextNormalizer
+import app.paper.launcher.model.AppEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppAlphabetTest {
+    private fun app(label: String, pkg: String = "pkg.$label", activity: String = "Main") =
+        AppEntry(pkg, activity, label, userSerial = 0L)
+
+    @Test
+    fun baseLetter_mapsAccentsVietnameseDigitsSymbolsAndNonLatin() {
+        assertEquals('D', AppAlphabet.baseLetter("Đèn"))
+        assertEquals('D', AppAlphabet.baseLetter("đường"))
+        assertEquals('E', AppAlphabet.baseLetter("Éclair"))
+        assertEquals('A', AppAlphabet.baseLetter("Ångström"))
+        assertEquals('O', AppAlphabet.baseLetter("Øresund"))
+        assertEquals('S', AppAlphabet.baseLetter("Straße"))
+        assertEquals('#', AppAlphabet.baseLetter("3D"))
+        assertEquals('#', AppAlphabet.baseLetter("!Now"))
+        assertEquals('#', AppAlphabet.baseLetter("日本語"))
+        assertEquals('#', AppAlphabet.baseLetter(""))
+        assertEquals('#', AppAlphabet.baseLetter("   "))
+    }
+
+    @Test
+    fun normalize_stripsDiacriticsAndSpecialLatin() {
+        assertEquals("dien thoai", TextNormalizer.normalize("Điện thoại"))
+        assertEquals("cafe", TextNormalizer.normalize("Café"))
+        assertEquals("ecole", TextNormalizer.normalize("ÉCOLE"))
+        assertEquals("strasse", TextNormalizer.normalize("Straße"))
+        assertEquals("oresund", TextNormalizer.normalize("Øresund"))
+        assertEquals("d", TextNormalizer.normalize("Đ"))
+    }
+
+    @Test
+    fun group_sortsAllAppsIntoOrderedSectionsWithoutLosingAny() {
+        val apps = listOf(
+            app("Đèn"),
+            app("Dừa"),
+            app("Dao"),
+            app("Éclair"),
+            app("Ångström"),
+            app("3D"),
+            app("!Now"),
+            app("日本語"),
+            app("apple"),
+            app("Banana"),
+            app("Øresund"),
+            app("Straße"),
+            app("Zeta"),
+            app("café"),
+            app("Chocolate"),
+        )
+
+        val sections = AppAlphabet.group(apps)
+
+        assertEquals(
+            listOf('#', 'A', 'B', 'C', 'D', 'E', 'O', 'S', 'Z'),
+            sections.map { it.letter },
+        )
+        assertEquals(
+            listOf("!Now", "3D", "日本語"),
+            sections.first { it.letter == '#' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("Ångström", "apple"),
+            sections.first { it.letter == 'A' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("Dao", "Đèn", "Dừa"),
+            sections.first { it.letter == 'D' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("café", "Chocolate"),
+            sections.first { it.letter == 'C' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("Øresund"),
+            sections.first { it.letter == 'O' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("Straße"),
+            sections.first { it.letter == 'S' }.apps.map { it.label },
+        )
+
+        val flattened = sections.flatMap { it.apps }
+        assertEquals(apps.size, flattened.size)
+        assertEquals(apps.toSet(), flattened.toSet())
+    }
+
+    @Test
+    fun group_emptyInputProducesNoSections() {
+        assertTrue(AppAlphabet.group(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun group_placesVietnameseUnderBaseLetterInOrder() {
+        val sections = AppAlphabet.group(
+            listOf(app("Ếch"), app("Em"), app("Đào"), app("Dê"), app("Đàn")),
+        )
+        assertEquals(listOf('D', 'E'), sections.map { it.letter })
+        assertEquals(listOf("Đàn", "Đào", "Dê"), sections[0].apps.map { it.label })
+        assertEquals(listOf("Ếch", "Em"), sections[1].apps.map { it.label })
+    }
+
+    @Test
+    fun stripLetters_alwaysHasAZAndAddsOtherGroupOnlyWhenNeeded() {
+        val letterOnly = AppAlphabet.stripLetters(listOf(app("Alpha")))
+        assertEquals(('A'..'Z').toList(), letterOnly)
+
+        val withOther = AppAlphabet.stripLetters(listOf(app("Alpha"), app("3D")))
+        assertEquals(27, withOther.size)
+        assertEquals('#', withOther.first())
+        assertTrue(withOther.drop(1) == ('A'..'Z').toList())
+    }
+
+    @Test
+    fun targetSectionIndex_exactNextPreviousFallbackAndEmpty() {
+        val sections = listOf("D", "E", "O").map { letter ->
+            AppSection(letter.first(), listOf(app("$letter app")))
+        }
+        assertEquals(1, AppAlphabet.targetSectionIndex('E', sections))
+        assertEquals(0, AppAlphabet.targetSectionIndex('C', sections))
+        assertEquals(2, AppAlphabet.targetSectionIndex('F', sections))
+        assertEquals(2, AppAlphabet.targetSectionIndex('P', sections))
+        assertEquals(2, AppAlphabet.targetSectionIndex('Z', sections))
+        assertEquals(0, AppAlphabet.targetSectionIndex('#', sections))
+        assertNull(AppAlphabet.targetSectionIndex('A', emptyList()))
+    }
+
+    @Test
+    fun letterStripGeometry_mapsAndClamps() {
+        val letters = ('A'..'Z').toList()
+        assertEquals('A', LetterStripGeometry.letterAt(0f, 100f, 500f, letters))
+        assertEquals('A', LetterStripGeometry.letterAt(-50f, 100f, 500f, letters))
+        assertEquals('Z', LetterStripGeometry.letterAt(600f, 100f, 500f, letters))
+        assertEquals('Z', LetterStripGeometry.letterAt(10_000f, 100f, 500f, letters))
+        assertEquals('M', LetterStripGeometry.letterAt(100f + 500f * 12f / 25f, 100f, 500f, letters))
+        assertEquals('X', LetterStripGeometry.letterAt(0f, 0f, 100f, listOf('X')))
+        assertEquals('A', LetterStripGeometry.letterAt(0f, 0f, 100f, emptyList()))
+        assertEquals('A', LetterStripGeometry.letterAt(50f, 0f, 0f, letters))
+    }
+}

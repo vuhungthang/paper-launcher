@@ -1,0 +1,220 @@
+package app.paper.launcher.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppSearch
+import app.paper.launcher.core.DateLabels
+import app.paper.launcher.model.AppEntry
+
+@Composable
+fun AllAppsScreen(
+    vm: LauncherViewModel,
+    look: PaperLook,
+    labels: DateLabels,
+    modifier: Modifier = Modifier,
+) {
+    val insets = rememberInsets()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val compactHeight = maxHeight < 600.dp
+        val topPad = if (compactHeight) insets.top + 16.dp else maxOf(100.7.dp, insets.top + 48.dp)
+        val startPad = 36.6.dp + insets.start
+        val listEndPad = 64.dp + insets.end
+
+        val filtered = remember(vm.apps, vm.query) {
+            if (vm.query.isBlank()) vm.apps else AppSearch.filter(vm.apps, vm.query)
+        }
+        val sections = remember(filtered) { AppAlphabet.group(filtered) }
+        val listState = rememberLazyListState()
+
+        Column(Modifier.fillMaxSize().imePadding()) {
+            DateHeader(
+                look = look,
+                labels = labels,
+                compact = true,
+                showMark = false,
+                modifier = Modifier.padding(start = startPad, end = listEndPad, top = topPad),
+            )
+            SearchField(
+                value = vm.query,
+                onValueChange = vm::updateQuery,
+                look = look,
+                modifier = Modifier.padding(
+                    start = startPad,
+                    end = listEndPad,
+                    top = if (compactHeight) 8.dp else 72.dp,
+                ),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        drawContent()
+                        val topHeight = 18.dp.toPx()
+                        val bottomHeight = 26.dp.toPx()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(look.background, look.background.copy(alpha = 0f)),
+                                startY = 0f,
+                                endY = topHeight,
+                            ),
+                            size = Size(size.width, topHeight),
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(look.background.copy(alpha = 0f), look.background),
+                                startY = size.height - bottomHeight,
+                                endY = size.height,
+                            ),
+                            topLeft = Offset(0f, size.height - bottomHeight),
+                            size = Size(size.width, bottomHeight),
+                        )
+                    },
+            ) {
+                if (sections.isEmpty()) {
+                    BasicText(
+                        text = if (vm.query.isBlank()) "No apps found" else "No apps match \"${vm.query}\"",
+                        style = PaperType.secondary(look, 18f),
+                        modifier = Modifier.padding(start = startPad, end = listEndPad, top = 32.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = insets.bottom + 28.dp),
+                    ) {
+                        sections.forEach { section ->
+                            item(key = "header-${section.letter}") {
+                                BasicText(
+                                    text = section.letter.uppercase(),
+                                    style = PaperType.sectionLabel(look),
+                                    modifier = Modifier
+                                        .padding(start = startPad, end = listEndPad)
+                                        .padding(top = 19.8.dp, bottom = 7.6.dp)
+                                        .semantics { heading() },
+                                )
+                            }
+                            items(items = section.apps, key = { "${it.key}" }) { app ->
+                                AppRow(
+                                    entry = app,
+                                    isWork = app.userSerial != vm.mainUserSerial,
+                                    look = look,
+                                    onClick = { vm.launch(app) },
+                                    onLongClick = { vm.openMenu(ContextTarget(app)) },
+                                    modifier = Modifier.padding(start = startPad, end = listEndPad),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(vm.scrollRequest, sections) {
+            val request = vm.scrollRequest ?: return@LaunchedEffect
+            if (sections.isEmpty()) return@LaunchedEffect
+            if (request.top) {
+                listState.scrollToItem(0, 0)
+            } else {
+                val letter = request.letter
+                val target = if (letter != null) AppAlphabet.targetSectionIndex(letter, sections) else 0
+                if (target != null && target in sections.indices) {
+                    val headerIndex = sections.take(target).sumOf { 1 + it.apps.size }
+                    if (headerIndex > 0) {
+                        val peekOffset = with(density) { (54.9.dp - 20.dp).toPx() }.toInt()
+                        listState.scrollToItem(headerIndex - 1, peekOffset)
+                    } else {
+                        listState.scrollToItem(0, 0)
+                    }
+                }
+            }
+            vm.consumeScrollRequest(request.nonce)
+        }
+
+        var previousQuery by rememberSaveable { mutableStateOf(vm.query) }
+        LaunchedEffect(vm.query) {
+            if (vm.query != previousQuery) {
+                previousQuery = vm.query
+                if (sections.isNotEmpty()) listState.scrollToItem(0, 0)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppRow(
+    entry: AppEntry,
+    isWork: Boolean,
+    look: PaperLook,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val description = if (isWork) "${entry.displayLabel}, work profile" else null
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.9.dp)
+            .then(
+                if (description != null) {
+                    Modifier.semantics { contentDescription = description }
+                } else {
+                    Modifier
+                }
+            )
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "Open ${entry.displayLabel}",
+                onLongClickLabel = "Options for ${entry.displayLabel}",
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            text = entry.displayLabel,
+            style = PaperType.app(look, 21.4f),
+        )
+    }
+}

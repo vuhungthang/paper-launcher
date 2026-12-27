@@ -1,0 +1,379 @@
+package app.paper.launcher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppSearch
+import app.paper.launcher.core.FavoriteListOps
+import app.paper.launcher.core.StyleSetting
+import app.paper.launcher.model.AppEntry
+import app.paper.launcher.model.Favorite
+
+@Composable
+fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
+    val target = vm.menuTarget ?: return
+    val entry = target.entry
+    val isFavorite = vm.isFavorite(entry.key)
+    val favoritesFull = vm.favorites.size >= FavoriteListOps.MAX
+
+    Box(Modifier.fillMaxSize()) {
+        ScrimTap(onDismiss = vm::closeMenu, modifier = Modifier.fillMaxSize())
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(look.background)
+                .consumePointerEvents()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 28.dp + insets.start,
+                    end = 28.dp + insets.end,
+                    top = 20.dp,
+                    bottom = 20.dp + insets.bottom,
+                ),
+        ) {
+            BasicText(
+                text = entry.displayLabel,
+                style = PaperType.app(look, 20.6f).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600)),
+            )
+            Spacer(Modifier.height(8.dp))
+            MenuAction("App info", look) { vm.openAppInfo(entry) }
+            if (!entry.isSystemApp && !entry.isWorkProfile) {
+                MenuAction("Uninstall", look) { vm.uninstall(entry) }
+            } else if (entry.isWorkProfile) {
+                BasicText(
+                    text = "Work app — use App info to manage or remove it.",
+                    style = PaperType.secondary(look, 13f),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                BasicText(
+                    text = "System app — cannot be uninstalled.",
+                    style = PaperType.secondary(look, 13f),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+            if (isFavorite) {
+                MenuAction("Remove from favorites", look) { vm.toggleFavoriteFor(entry) }
+            } else {
+                MenuAction(
+                    text = if (favoritesFull) "Add to favorites (full)" else "Add to favorites",
+                    look = look,
+                    enabled = !favoritesFull,
+                ) { vm.toggleFavoriteFor(entry) }
+            }
+            MenuAction("Cancel", look) { vm.closeMenu() }
+        }
+    }
+}
+
+@Composable
+fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(look.background)
+            .consumePointerEvents()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(
+                start = 36.6.dp + insets.start,
+                end = 28.dp + insets.end,
+                top = insets.top + 20.dp,
+                bottom = insets.bottom + 32.dp,
+            ),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                text = "Home",
+                style = PaperType.app(look, 24f).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600)),
+                modifier = Modifier.weight(1f),
+            )
+            TextAction("Done", look) { vm.closeOptions() }
+        }
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("Style", look)
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            StyleOption("Mono", selected = vm.style == StyleSetting.MONO, look = look) {
+                vm.updateStyle(StyleSetting.MONO)
+            }
+            StyleOption("Paper", selected = vm.style == StyleSetting.PAPER, look = look) {
+                vm.updateStyle(StyleSetting.PAPER)
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        SectionLabel("Favorites", look)
+        if (vm.favorites.isEmpty()) {
+            BasicText(
+                text = "No favorites yet. Long press any app to add it, or add one below.",
+                style = PaperType.secondary(look, 15f),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        vm.favorites.forEachIndexed { index, favorite ->
+            val available = !vm.appsLoaded || vm.visibleFavorites.any { it.key == favorite.key }
+            FavoriteEditRow(
+                index = index,
+                favorite = favorite,
+                available = available,
+                count = vm.favorites.size,
+                look = look,
+                onUp = { vm.moveFavorite(index, -1) },
+                onDown = { vm.moveFavorite(index, 1) },
+                onReplace = { vm.openPicker(PickerRequest.Replace(index)) },
+                onRemove = { vm.removeFavorite(favorite.key) },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        if (vm.favorites.size < FavoriteListOps.MAX) {
+            TextAction("Add favorite", look) { vm.openPicker(PickerRequest.Add) }
+        } else {
+            BasicText(
+                text = "Favorites are full (6). Replace or remove one to add another.",
+                style = PaperType.secondary(look, 14f),
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+        Spacer(Modifier.height(28.dp))
+        SectionLabel("Default home app", look)
+        TextAction("Change default home app", look) { vm.openHomeSettings() }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, look: PaperLook) {
+    BasicText(
+        text = text.uppercase(),
+        style = PaperType.sectionLabel(look),
+    )
+}
+
+@Composable
+private fun StyleOption(
+    label: String,
+    selected: Boolean,
+    look: PaperLook,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = label,
+            style = PaperType.app(
+                look = look,
+                size = 18f,
+                alpha = if (selected) 1f else PaperLooks.secondaryInkAlpha,
+            ).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(if (selected) 600 else 400)),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FavoriteEditRow(
+    index: Int,
+    favorite: Favorite,
+    available: Boolean,
+    count: Int,
+    look: PaperLook,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onReplace: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                text = favorite.displayLabel,
+                style = PaperType.app(look, 19f),
+                modifier = Modifier.weight(1f),
+            )
+            if (!available) {
+                BasicText(
+                    text = "Unavailable",
+                    style = PaperType.secondary(look, 12f),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            SmallAction(
+                text = "Up",
+                look = look,
+                enabled = index > 0,
+                description = "Move ${favorite.displayLabel} up",
+                onClick = onUp,
+            )
+            SmallAction(
+                text = "Down",
+                look = look,
+                enabled = index < count - 1,
+                description = "Move ${favorite.displayLabel} down",
+                onClick = onDown,
+            )
+            SmallAction(
+                text = "Replace",
+                look = look,
+                description = "Replace ${favorite.displayLabel}",
+                onClick = onReplace,
+            )
+            SmallAction(
+                text = "Remove",
+                look = look,
+                description = "Remove ${favorite.displayLabel}",
+                onClick = onRemove,
+            )
+        }
+    }
+}
+
+@Composable
+fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
+    val request = vm.picker ?: return
+    val title = when (request) {
+        PickerRequest.Add -> "Add favorite"
+        is PickerRequest.Replace -> "Replace ${vm.favorites.getOrNull(request.index)?.displayLabel ?: "favorite"}"
+    }
+    val favoriteKeys = remember(vm.favorites) { vm.favorites.map { it.key }.toHashSet() }
+    val candidates = remember(vm.apps, request, favoriteKeys) {
+        val base = if (request is PickerRequest.Add) vm.apps.filter { it.key !in favoriteKeys } else vm.apps
+        AppAlphabet.sortApps(base)
+    }
+    val filtered = remember(candidates, vm.pickerQuery) { AppSearch.filter(candidates, vm.pickerQuery) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(look.background)
+            .consumePointerEvents()
+            .imePadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end, top = insets.top + 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                text = title,
+                style = PaperType.app(look, 22f).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600)),
+                modifier = Modifier.weight(1f),
+            )
+            TextAction("Cancel", look) { vm.closePicker() }
+        }
+        SearchField(
+            value = vm.pickerQuery,
+            onValueChange = vm::updatePickerQuery,
+            look = look,
+            modifier = Modifier.padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end, top = 12.dp),
+        )
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = insets.bottom + 24.dp),
+        ) {
+            if (filtered.isEmpty()) {
+                item {
+                    BasicText(
+                        text = if (candidates.isEmpty()) "No more apps to add" else "No apps found",
+                        style = PaperType.secondary(look, 16f),
+                        modifier = Modifier.padding(
+                            start = 36.6.dp + insets.start,
+                            end = 24.dp + insets.end,
+                            top = 24.dp,
+                        ),
+                    )
+                }
+            } else {
+                items(items = filtered, key = { "${it.key}" }) { app ->
+                    PickerRow(
+                        entry = app,
+                        look = look,
+                        onClick = { vm.chooseForPicker(app) },
+                        modifier = Modifier.padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerRow(
+    entry: AppEntry,
+    look: PaperLook,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "Choose ${entry.displayLabel}",
+                onClick = onClick,
+            )
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            text = entry.displayLabel,
+            style = PaperType.app(look, 19.5f),
+        )
+    }
+}
