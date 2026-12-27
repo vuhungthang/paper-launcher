@@ -247,8 +247,12 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    and no per-minute announcement), and keeps the existing tap/all-apps and "Home options"
    actions. Choices use the existing `paper` SharedPreferences store (keys `clock` and
    `calendar`); missing/unknown stored values fall back to None/Full date and existing
-   installs keep the defaults. The all-apps header is unchanged. Mark is a Compose vector
-   path from the design SVG. Favorites are text only, no icons/dividers. No unread dot.
+   installs keep the defaults. The all-apps header keeps its existing look and pixels; its
+   date header is now a button with the action label "Back to favorites" that returns home
+   through the same `goHome()` path and 160 ms crossfade as Back (search text cleared,
+   list position reset, keyboard closed), guarded against fast repeated taps. Mark is a
+   Compose vector path from the design SVG. Favorites are text only, no icons/dividers. No
+   unread dot.
 3. **Favorites.** First run seeds up to six defaults from installed launcher activities in
    the main profile. Resolution is layered: Android role/default intents and launcher
    categories are resolved on the device first (`LauncherApps.resolveActivity` /
@@ -326,9 +330,20 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    apps launch with `LauncherApps.startMainActivity` using their profile's `UserHandle`.
    `LauncherApps.Callback` (including suspend/unsuspend), package add/remove/replace/change
    broadcasts, profile/suspend/external-storage/locale broadcasts and `onResume` refresh the
-   list off the main thread, in foreground and background. Callbacks/receivers/observers are
-   registered once in the retained ViewModel and unregistered in `onCleared`; there are no
-   extra threads, so recreation does not leak or double-register them. Refresh requests
+   list off the main thread, in foreground and background. In all apps, tapping the
+   whole date header (both weekday and date lines, full width clear of the A–Z strip,
+   66 dp compact height at normal font scale so at least 48 dp) returns to the home
+   favorites screen through the same `vm.goHome()` path and 160 ms crossfade as Back:
+   search text clears, list position/scroll request resets, overlays close, and the search
+   field leaves composition/closes the keyboard (header tap also clears focus immediately);
+   it uses the same no-ripple press feedback as the home header. TalkBack sees one button
+   with the date description and "Back to favorites" action label; the home header keeps
+   "Open all apps". `HeaderTapGuard` ignores recognized header taps for 350 ms after a
+   header navigation so rapid repeated taps cannot bounce between screens or reopen
+   all-apps by accident (other paths such as Back/swipe keep their behaviour); scrolling,
+   scrubbing and swipes starting on the header are unchanged. Callbacks/receivers/observers
+   are registered once in the retained ViewModel and unregistered in `onCleared`; there are
+   no extra threads, so recreation does not leak or double-register them. Refresh requests
    coalesce in one queue: events arriving during a load trigger another load after it (never
    dropped), and `onResume` cheap-checks locale, profile list/quiet mode and
    `PackageManager.getChangedPackages` sequence first, so unchanged resumes do no full app
@@ -676,6 +691,7 @@ app/src/main/java/app/paper/launcher/
     HeaderLayoutPolicy.kt           Month→Week→Short then Analog/Words→Digital fallback
                                     candidates/selection, measured height composition,
                                     TimeScheduling minute-boundary delay + active gate
+    HeaderTapGuard.kt               350 ms repeated header-tap navigation guard
     Contrast.kt                     WCAG contrast helpers
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
@@ -694,13 +710,14 @@ app/src/main/java/app/paper/launcher/
                                     observer, resume-aware minute/midnight scheduling,
                                     back handling, overlays
     Components.kt                   insets, mark, paper surface/grain (one shared cached
-                                    brush per dark/light look), date header, actions,
-                                    search, message
-    HomeScreen.kt                   home layout, measured header slot/choice, swipe up /
-                                    long-press empty space
+                                    brush per dark/light look), date header (configurable
+                                    action label), actions, search, message
+    HomeScreen.kt                   home layout, measured header slot/choice, guarded
+                                    header tap to all apps, swipe up / long-press empty space
     HomeHeader.kt                   TextMeasurer header selection, digital/words/analog
                                     clock, full/short/week/month calendar, single semantics
-    AllAppsScreen.kt                compact date, search, grouped LazyColumn, scroll-to-letter
+    AllAppsScreen.kt                compact date header (tap = Back to favorites via goHome),
+                                    search, grouped LazyColumn, scroll-to-letter
                                     (grouping supplied by the ViewModel; offscreen mask layer
                                     only when fades/inset/peek are active)
     AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
@@ -709,12 +726,12 @@ app/src/main/java/app/paper/launcher/
                                     favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 188 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 190 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (188 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (190 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -735,6 +752,8 @@ variant, JUnit 4):
   first fitting candidate / smallest fallback, measured height composition constants,
   minute tick active only when resumed + home visible + clock shown, next-minute delay
   landing on the minute boundary.
+- `HeaderTapGuardTest` (2): first/after-guard taps allowed, guard at least the 160 ms
+  transition, fast repeated taps blocked in either direction, conservative negative delta.
 - `AppLoadReducerTest` (6): equal state does not rewrite favorites, changed label /
   system flag / suspended flag with the same keys are distinct states, defaults only seed
   on readable uninitialized stores, reconcile hides missing/suspended/overflow without
@@ -904,9 +923,14 @@ the Pixel 7 in the later device step:
   favorites reachable, stored choices surviving restart with unknown values falling back,
   minute-boundary updates and immediate reaction to time/time-zone/12-24-hour/date/locale
   changes and resume, no timer work while backgrounded/all-apps/options/picker, and the
-  all-apps header remaining unchanged.
+  all-apps header look/pixels staying unchanged apart from its new tap.
 - `DateFormat.getBestDateTimePattern` output compatibility with `java.time` formatting
   for non-English locale short-date and digital-time patterns on device.
+- All-apps date header tap on device: target over both weekday/date lines at least 48 dp
+  and clear of search/list/A–Z strip (including keyboard open, landscape, 200% text),
+  no rest-pixel change, same no-ripple press feedback as home, keyboard closes and
+  search/list state matches Back, TalkBack one button with date + "Back to favorites",
+  fast repeated taps not bouncing/reopening, and scroll/scrub/swipe starts unchanged.
 
 ## Optional ideas (not built in v1)
 

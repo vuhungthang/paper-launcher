@@ -196,7 +196,7 @@ fun HomeScreen(
                         labels = labels,
                         compact = compactHeight,
                         showMark = true,
-                        onClick = vm::openAllApps,
+                        onClick = { vm.openAllAppsFromHeaderTap() },
                         actions = listOf(
                             CustomAccessibilityAction("Home options") {
                                 vm.openOptions()
@@ -215,7 +215,7 @@ fun HomeScreen(
                         is24Hour = is24Hour,
                         compact = compactHeight,
                         showMark = true,
-                        onClick = vm::openAllApps,
+                        onClick = { vm.openAllAppsFromHeaderTap() },
                         actions = listOf(
                             CustomAccessibilityAction("Home options") {
                                 vm.openOptions()

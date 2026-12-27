@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -42,6 +43,7 @@ import app.paper.launcher.core.FavoritesLoadOutcome
 import app.paper.launcher.core.FavoritesLoadRetry
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
+import app.paper.launcher.core.HeaderTapGuard
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
@@ -186,6 +188,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private var messageJob: Job? = null
     private var scrollNonce = 0L
+    private var lastHeaderTapNavigationUptimeMs: Long? = null
     private var callbackRegistered = false
     private var packageReceiver: BroadcastReceiver? = null
     private var profileReceiver: BroadcastReceiver? = null
@@ -765,6 +768,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun goHome() {
+        lastHeaderTapNavigationUptimeMs = null
         if (screen != LauncherScreen.HOME) screen = LauncherScreen.HOME
         if (query.isNotEmpty()) {
             query = ""
@@ -778,12 +782,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openAllApps() {
+        lastHeaderTapNavigationUptimeMs = null
         val hadQuery = query.isNotEmpty()
         if (hadQuery) query = ""
         if (screen != LauncherScreen.ALL_APPS) screen = LauncherScreen.ALL_APPS
         if (alphabetVisible) alphabetVisible = false
         scrollRequest = ScrollRequest(letter = null, top = true, nonce = ++scrollNonce)
         if (hadQuery) recomputeGrouping()
+    }
+
+    fun openAllAppsFromHeaderTap() {
+        val now = SystemClock.uptimeMillis()
+        if (!HeaderTapGuard.allowTapNavigation(now, lastHeaderTapNavigationUptimeMs)) return
+        if (screen != LauncherScreen.HOME) return
+        openAllApps()
+        if (screen == LauncherScreen.ALL_APPS) {
+            lastHeaderTapNavigationUptimeMs = SystemClock.uptimeMillis()
+        }
+    }
+
+    fun returnHomeFromHeaderTap(): Boolean {
+        if (screen != LauncherScreen.ALL_APPS) return false
+        val now = SystemClock.uptimeMillis()
+        if (!HeaderTapGuard.allowTapNavigation(now, lastHeaderTapNavigationUptimeMs)) return false
+        goHome()
+        if (screen == LauncherScreen.HOME) {
+            lastHeaderTapNavigationUptimeMs = SystemClock.uptimeMillis()
+            return true
+        }
+        return false
     }
 
     fun updateQuery(value: String) {

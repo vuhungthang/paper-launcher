@@ -179,6 +179,7 @@ fun DateHeader(
     showMark: Boolean,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    onClickLabel: String = "Open all apps",
     actions: List<CustomAccessibilityAction> = emptyList(),
 ) {
     val dateSize = if (compact) 29.0f else 35.1f
@@ -188,7 +189,7 @@ fun DateHeader(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClickLabel = "Open all apps",
+                onClickLabel = onClickLabel,
                 role = Role.Button,
                 onClick = onClick,
             )

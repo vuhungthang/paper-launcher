@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +63,7 @@ fun AllAppsScreen(
 ) {
     val insets = rememberInsets()
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
         val availableHeightDp = (maxHeight - imeBottom).coerceAtLeast(0.dp).value
@@ -97,11 +99,19 @@ fun AllAppsScreen(
                     labels = labels,
                     compact = true,
                     showMark = false,
-                    modifier = Modifier.padding(
-                        start = startPad,
-                        end = listEndPad,
-                        top = plan.headerTopPaddingDp.dp,
-                    ),
+                    onClick = {
+                        if (vm.returnHomeFromHeaderTap()) {
+                            focusManager.clearFocus()
+                        }
+                    },
+                    onClickLabel = "Back to favorites",
+                    modifier = Modifier
+                        .padding(
+                            start = startPad,
+                            end = listEndPad,
+                            top = plan.headerTopPaddingDp.dp,
+                        )
+                        .fillMaxWidth(),
                 )
             }
             SearchField(
