@@ -1,7 +1,9 @@
 package app.paper.launcher
 
+import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.Contrast
 import app.paper.launcher.core.DateFormatting
+import app.paper.launcher.core.DatePatternProvider
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.StyleSetting
 import java.time.Instant
@@ -9,24 +11,47 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private class FullDatePatterns : DatePatternProvider {
+    val calls = ArrayList<Pair<Locale, String>>()
+
+    override fun bestPattern(locale: Locale, skeleton: String): String {
+        calls.add(locale to skeleton)
+        return when (locale.language) {
+            "en" -> if (locale.country == "US") "MMMM d" else "d MMMM"
+            "vi", "fr", "ar", "fa", "th" -> "d MMMM"
+            else -> error("unexpected locale $locale")
+        }
+    }
+}
+
 class DateFormattingTest {
     private val instant = Instant.parse("2026-12-26T23:30:00Z")
+    private fun format(
+        instant: Instant,
+        zone: ZoneId,
+        locale: Locale,
+        patterns: DatePatternProvider = FullDatePatterns(),
+    ) = DateFormatting.format(instant, zone, locale, patterns)
 
     @Test
     fun formatsWeekdayAndMonthDayInEnglish() {
-        val labels = DateFormatting.format(instant, ZoneId.of("UTC"), Locale.US)
+        val patterns = FullDatePatterns()
+        val labels = format(instant, ZoneId.of("UTC"), Locale.US, patterns)
         assertEquals("Saturday", labels.weekday)
         assertEquals("December 26", labels.monthDay)
+        assertEquals("Saturday, December 26", AccessibilityLabels.date(labels.weekday, labels.monthDay))
+        assertEquals(listOf(Locale.US to "MMMMd"), patterns.calls)
     }
 
     @Test
     fun followsTimeZoneAcrossMidnight() {
-        val utc = DateFormatting.format(instant, ZoneId.of("UTC"), Locale.US)
-        val vietnam = DateFormatting.format(instant, ZoneId.of("Asia/Ho_Chi_Minh"), Locale.US)
+        val utc = format(instant, ZoneId.of("UTC"), Locale.US)
+        val vietnam = format(instant, ZoneId.of("Asia/Ho_Chi_Minh"), Locale.US)
         assertEquals("Saturday", utc.weekday)
         assertEquals("December 26", utc.monthDay)
         assertEquals("Sunday", vietnam.weekday)
@@ -35,12 +60,12 @@ class DateFormattingTest {
 
     @Test
     fun dateChangesAtMidnightBoundary() {
-        val before = DateFormatting.format(
+        val before = format(
             Instant.parse("2026-12-26T23:59:59.999Z"),
             ZoneId.of("UTC"),
             Locale.US,
         )
-        val after = DateFormatting.format(
+        val after = format(
             Instant.parse("2026-12-27T00:00:00.000Z"),
             ZoneId.of("UTC"),
             Locale.US,
@@ -83,17 +108,54 @@ class DateFormattingTest {
 
     @Test
     fun followsLocale() {
-        val english = DateFormatting.format(instant, ZoneId.of("UTC"), Locale.US)
-        val french = DateFormatting.format(instant, ZoneId.of("UTC"), Locale.FRENCH)
+        val english = format(instant, ZoneId.of("UTC"), Locale.US)
+        val french = format(instant, ZoneId.of("UTC"), Locale.FRENCH)
         assertNotEquals(english.weekday, french.weekday)
         assertNotEquals(english.monthDay, french.monthDay)
-        assertTrue(french.monthDay.endsWith("26"))
+        assertTrue(french.monthDay.startsWith("26"))
+    }
+
+    @Test
+    fun fullDateUsesPlatformOrderForLocale() {
+        val patterns = FullDatePatterns()
+        val day = Instant.parse("2026-12-27T12:00:00Z")
+        val utc = ZoneId.of("UTC")
+        val us = format(day, utc, Locale.US, patterns)
+        assertEquals("Sunday", us.weekday)
+        assertEquals("December 27", us.monthDay)
+        assertEquals("Sunday, December 27", AccessibilityLabels.date(us.weekday, us.monthDay))
+
+        val gb = format(day, utc, Locale.forLanguageTag("en-GB"), patterns)
+        assertEquals("27 December", gb.monthDay)
+        val vi = format(day, utc, Locale.forLanguageTag("vi-VN"), patterns)
+        assertEquals("27 tháng 12", vi.monthDay)
+        assertTrue(patterns.calls.isNotEmpty())
+        assertTrue(patterns.calls.all { it.second == "MMMMd" })
+    }
+
+    @Test
+    fun fullDateUsesLocaleDecimalDigitsWhileLatinLocalesStayUnchanged() {
+        val day = Instant.parse("2026-12-27T12:00:00Z")
+        val utc = ZoneId.of("UTC")
+        val patterns = FullDatePatterns()
+        val ar = format(day, utc, Locale.forLanguageTag("ar-EG"), patterns)
+        val fa = format(day, utc, Locale.forLanguageTag("fa-IR"), patterns)
+        val th = format(day, utc, Locale.forLanguageTag("th-TH-u-nu-thai"), patterns)
+        assertTrue(ar.monthDay.startsWith("٢٧ "))
+        assertTrue(fa.monthDay.startsWith("۲۷ "))
+        assertTrue(th.monthDay.startsWith("๒๗ "))
+        for (label in listOf(ar, fa, th)) {
+            assertFalse(label.monthDay.any { it in '0'..'9' })
+        }
+        assertEquals("December 27", format(day, utc, Locale.US, patterns).monthDay)
+        assertEquals("27 December", format(day, utc, Locale.forLanguageTag("en-GB"), patterns).monthDay)
+        assertEquals("27 tháng 12", format(day, utc, Locale.forLanguageTag("vi-VN"), patterns).monthDay)
     }
 
     @Test
     fun leapDayFormatsCorrectly() {
         val leap = Instant.parse("2028-02-29T12:00:00Z")
-        val labels = DateFormatting.format(leap, ZoneId.of("UTC"), Locale.US)
+        val labels = format(leap, ZoneId.of("UTC"), Locale.US)
         assertEquals("Tuesday", labels.weekday)
         assertEquals("February 29", labels.monthDay)
     }

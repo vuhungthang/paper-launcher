@@ -2,11 +2,14 @@ package app.paper.launcher.ui
 
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
@@ -49,6 +52,7 @@ import app.paper.launcher.core.HeaderTapGuard
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
+import app.paper.launcher.core.SettingsIntentPolicy
 import app.paper.launcher.core.StoredChoicePolicy
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
@@ -95,6 +99,7 @@ private data class StartupInfo(
 private data class LoadedOutcome(
     val state: AppLoadState,
     val observation: RefreshObservation,
+    val query: String,
 )
 
 private data class PreferenceWrite(
@@ -135,6 +140,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var dateRefreshTick by mutableIntStateOf(0)
         private set
     var alphabetVisible by mutableStateOf(false)
+        private set
+    var scrubCancelSignal by mutableIntStateOf(0)
         private set
     var alphabetLetters by mutableStateOf(('A'..'Z').toList())
         private set
@@ -414,7 +421,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         dateRefreshTick++
         // A configuration change cancels any in-flight scrub gesture; never leave the
         // alphabet stuck visible after rotation.
-        if (alphabetVisible) alphabetVisible = false
+        if (alphabetVisible) {
+            alphabetVisible = false
+            scrubCancelSignal++
+        }
         refreshRoleState()
         refreshAppsOnResume()
         refreshMotionScale()
@@ -632,7 +642,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         query = querySnapshot,
                     )
                 )
-                LoadedOutcome(state, observation)
+                LoadedOutcome(state, observation, querySnapshot)
             }.getOrNull()
         } ?: return
         applyLoaded(
@@ -684,15 +694,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             refreshVisibleFromApps()
         }
-        recomputeGroupingSync()
+        recomputeGroupingSync(
+            computedQuery = outcome.query,
+            computedGrouping = state.grouping,
+        )
         if (picker != null) recomputePickerSync()
     }
 
-    private fun recomputeGroupingSync() {
-        val grouping = when {
-            !appsLoaded -> AppListGrouping.EMPTY
-            query.isBlank() -> fullGrouping
-            else -> AllAppsGrouping.build(apps, query)
+    private fun recomputeGroupingSync(
+        computedQuery: String? = null,
+        computedGrouping: AppListGrouping? = null,
+    ) {
+        val grouping = if (!appsLoaded) {
+            AppListGrouping.EMPTY
+        } else {
+            AllAppsGrouping.resolve(
+                apps = apps,
+                query = query,
+                fullGrouping = fullGrouping,
+                computedQuery = computedQuery,
+                computedGrouping = computedGrouping,
+            )
         }
         if (groupedApps != grouping) groupedApps = grouping
     }
@@ -805,7 +827,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (screen != LauncherScreen.HOME) screen = LauncherScreen.HOME
         if (query.isNotEmpty()) query = ""
         recomputeGroupingSync()
-        if (alphabetVisible) alphabetVisible = false
+        if (alphabetVisible) {
+            alphabetVisible = false
+            scrubCancelSignal++
+        }
         if (menuTarget != null) menuTarget = null
         if (showOptions) showOptions = false
         if (picker != null || pickerQuery.isNotEmpty()) closePicker()
@@ -860,14 +885,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         scrollRequest = ScrollRequest(letter = letter, top = false, nonce = ++scrollNonce)
     }
 
-    fun selectLetter(letter: Char) {
-        if (selectedLetter == letter) return
+    fun selectLetter(letter: Char): Boolean {
+        if (screen != LauncherScreen.ALL_APPS || !alphabetVisible) return false
+        if (selectedLetter == letter) return false
         selectedLetter = letter
         scrollRequest = ScrollRequest(letter = letter, top = false, nonce = ++scrollNonce)
+        return true
     }
 
     fun endAlphabet() {
-        alphabetVisible = false
+        if (alphabetVisible) alphabetVisible = false
+        if (screen != LauncherScreen.ALL_APPS && scrollRequest != null) scrollRequest = null
     }
 
     fun consumeScrollRequest(nonce: Long) {
@@ -1102,11 +1130,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun tryStartSettings(intent: Intent): Boolean = try {
-        app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        true
-    } catch (_: Throwable) {
-        false
+    private fun tryStartSettings(intent: Intent): Boolean {
+        val activity = runCatching {
+            app.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        }.getOrNull() ?: return false
+        val appInfo = activity.applicationInfo ?: return false
+        val isSystemApp = (appInfo.flags and
+            (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+        val target = SettingsIntentPolicy.explicitTarget(
+            packageName = activity.packageName,
+            className = activity.name,
+            isSystemApp = isSystemApp,
+        ) ?: return false
+        return try {
+            val explicit = Intent(intent).setComponent(ComponentName(target.packageName, target.className))
+            app.startActivity(explicit.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun showMessage(text: String) {

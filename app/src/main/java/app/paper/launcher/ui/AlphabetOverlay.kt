@@ -132,12 +132,16 @@ fun EdgeAlphabetOverlay(
                 .padding(top = stripTop, end = endInset)
                 .width(EDGE_TOUCH_WIDTH)
                 .height(stripHeight)
-                .pointerInput(vm, stripHeightPx, stripHeightDp, look) {
+                .pointerInput(vm, vm.scrubCancelSignal, stripHeightPx, stripHeightDp, look) {
                     val densityValue = this.density
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
-                        val scrub = EdgeScrubController { y ->
+                        val scrub = EdgeScrubController(
+                            canContinue = {
+                                vm.screen == LauncherScreen.ALL_APPS && vm.alphabetVisible
+                            },
+                        ) { y ->
                             val letters = vm.alphabetLetters
                             val layout = LetterStripGeometry.layout(
                                 stripHeightDp = stripHeightDp,
@@ -160,8 +164,9 @@ fun EdgeAlphabetOverlay(
                                 // arrive with the pointer unpressed (or gone): end before any
                                 // letter change or haptic so the cancel itself emits neither.
                                 if (!change.pressed) break
-                                scrub.move(change.position.y)?.let { letter ->
-                                    vm.selectLetter(letter)
+                                val letter = scrub.move(change.position.y)
+                                if (!scrub.active) break
+                                if (letter != null && vm.selectLetter(letter)) {
                                     tickHaptic(view)
                                 }
                             }

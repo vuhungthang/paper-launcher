@@ -25,6 +25,18 @@ object AllAppsGrouping {
         }
         return AppListGrouping(sections = sections, headerIndices = headerIndices)
     }
+
+    fun resolve(
+        apps: List<AppEntry>,
+        query: String,
+        fullGrouping: AppListGrouping,
+        computedQuery: String? = null,
+        computedGrouping: AppListGrouping? = null,
+    ): AppListGrouping = when {
+        query.isBlank() -> fullGrouping
+        computedGrouping != null && computedQuery == query -> computedGrouping
+        else -> build(apps, query)
+    }
 }
 
 data class AppLoadInput(

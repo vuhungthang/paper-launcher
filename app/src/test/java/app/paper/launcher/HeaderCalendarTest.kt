@@ -225,6 +225,52 @@ class HeaderFormattingTest {
     }
 
     @Test
+    fun visibleTimesAndShortDateUseLocaleDecimalDigitsAndReserveCoversEveryDigit() {
+        val patterns = RecordingPatterns(
+            mapOf(
+                "Hm" to "H:mm",
+                "hm" to "h:mm a",
+                "EEEMMMd" to "d MMM",
+            ),
+        )
+        val time = LocalTime.of(21, 40)
+        val ar = Locale.forLanguageTag("ar-EG")
+        val fa = Locale.forLanguageTag("fa-IR")
+        val th = Locale.forLanguageTag("th-TH-u-nu-thai")
+        assertEquals("٢١:٤٠", HeaderFormatting.digitalTime(time, ar, is24Hour = true, patterns = patterns))
+        assertEquals("۲۱:۴۰", HeaderFormatting.digitalTime(time, fa, is24Hour = true, patterns = patterns))
+        assertEquals("๒๑:๔๐", HeaderFormatting.digitalTime(time, th, is24Hour = true, patterns = patterns))
+        assertEquals("21:40", HeaderFormatting.digitalTime(time, Locale.US, is24Hour = true, patterns = patterns))
+        assertEquals(
+            "٩:٤٠",
+            HeaderFormatting.digitalTime(LocalTime.of(9, 40), ar, is24Hour = false, patterns = patterns),
+        )
+        val arShort = HeaderFormatting.shortDate(LocalDate.of(2026, 12, 27), ar, patterns)
+        val thShort = HeaderFormatting.shortDate(LocalDate.of(2026, 12, 27), th, patterns)
+        assertTrue(arShort.startsWith("٢٧ "))
+        assertTrue(thShort.startsWith("๒๗ "))
+        assertFalse(arShort.any { it in '0'..'9' })
+        assertFalse(thShort.any { it in '0'..'9' })
+        assertEquals("27 Dec", HeaderFormatting.shortDate(LocalDate.of(2026, 12, 27), Locale.US, patterns))
+
+        val samples = HeaderFormatting.digitalReserveSamples()
+        assertEquals(24, samples.size)
+        val cases = listOf(
+            Locale.forLanguageTag("ar-EG") to '٠',
+            Locale.forLanguageTag("fa-IR") to '۰',
+            Locale.forLanguageTag("th-TH-u-nu-thai") to '๐',
+        )
+        for ((locale, zero) in cases) {
+            val outputs = samples.map { HeaderFormatting.digitalTime(it, locale, is24Hour = true, patterns = patterns) }
+            assertTrue(outputs.all { it.none { ch -> ch in '0'..'9' } })
+            for (digit in 0..9) {
+                val expected = (zero.code + digit).toChar()
+                assertTrue("missing locale digit $expected for $locale", outputs.any { it.contains(expected) })
+            }
+        }
+    }
+
+    @Test
     fun wordsClockFallsBackToDigitalOutsideEnglish() {
         val us = Locale.US
         val gb = Locale.forLanguageTag("en-GB")
@@ -326,6 +372,32 @@ class CalendarGridTest {
         assertEquals(
             "tháng 12",
             CalendarGrid.month(YearMonth.of(2026, 12), null, Locale.forLanguageTag("vi-VN")).monthName,
+        )
+    }
+
+    @Test
+    fun dayNumbersUseLocaleDecimalDigitsAndLatinLocalesStayUnchanged() {
+        val today = LocalDate.of(2026, 12, 27)
+        val yearMonth = YearMonth.of(2026, 12)
+        val cases = listOf(
+            Locale.forLanguageTag("ar-EG") to "٢٧",
+            Locale.forLanguageTag("fa-IR") to "۲۷",
+            Locale.forLanguageTag("th-TH-u-nu-thai") to "๒๗",
+        )
+        for ((locale, expected) in cases) {
+            val week = CalendarGrid.week(today, locale)
+            assertEquals(expected, week.days.first { it.date == today }.dayLabel)
+            val month = CalendarGrid.month(yearMonth, today, locale)
+            assertEquals(expected, month.weeks.flatten().first { it.day == 27 }.label)
+            assertFalse(expected.any { it in '0'..'9' })
+        }
+        assertEquals(
+            "27",
+            CalendarGrid.week(today, Locale.US).days.first { it.date == today }.dayLabel,
+        )
+        assertEquals(
+            "27",
+            CalendarGrid.month(yearMonth, today, Locale.US).weeks.flatten().first { it.day == 27 }.label,
         )
     }
 }

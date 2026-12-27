@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,21 +22,25 @@ enum class StyleSetting(val stored: String) {
 }
 
 object DateFormatting {
-    private val weekdayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
-    private val monthDayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    const val FULL_DATE_SKELETON = "MMMMd"
+    private data class FormatterKey(val locale: Locale, val pattern: String)
+    private val formatters = ConcurrentHashMap<FormatterKey, DateTimeFormatter>()
 
-    fun format(instant: Instant, zone: ZoneId, locale: Locale): DateLabels {
+    private fun formatter(locale: Locale, pattern: String): DateTimeFormatter =
+        formatters.computeIfAbsent(FormatterKey(locale, pattern)) {
+            DateTimeFormatter.ofPattern(pattern, locale)
+                .withDecimalStyle(DecimalStyle.of(locale))
+        }
+
+    fun format(instant: Instant, zone: ZoneId, locale: Locale, patterns: DatePatternProvider): DateLabels {
         val zoned = instant.atZone(zone)
-        return format(zoned, locale)
+        return format(zoned, locale, patterns)
     }
 
-    fun format(zoned: ZonedDateTime, locale: Locale): DateLabels {
-        val weekday = weekdayFormatters
-            .computeIfAbsent(locale) { DateTimeFormatter.ofPattern("EEEE", it) }
-            .format(zoned)
-        val monthDay = monthDayFormatters
-            .computeIfAbsent(locale) { DateTimeFormatter.ofPattern("MMMM d", it) }
-            .format(zoned)
+    fun format(zoned: ZonedDateTime, locale: Locale, patterns: DatePatternProvider): DateLabels {
+        val weekday = formatter(locale, "EEEE").format(zoned)
+        val monthDayPattern = patterns.bestPattern(locale, FULL_DATE_SKELETON)
+        val monthDay = formatter(locale, monthDayPattern).format(zoned)
         return DateLabels(weekday = weekday, monthDay = monthDay)
     }
 

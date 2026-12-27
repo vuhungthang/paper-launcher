@@ -34,6 +34,7 @@ import app.paper.launcher.core.DateFormatting
 import app.paper.launcher.core.HeaderFormatting
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.TimeScheduling
+import app.paper.launcher.platform.AndroidDatePatternProvider
 import java.time.ZonedDateTime
 import java.util.TimeZone
 import kotlinx.coroutines.delay
@@ -74,7 +75,9 @@ fun PaperApp(vm: LauncherViewModel) {
     val currentZone = now.zone
     val homeNow = if (defaultHeader) remember(currentDate) { now } else now
     val fullSizeModifier = remember { Modifier.fillMaxSize() }
-    val labels = remember(currentDate, locale) { DateFormatting.format(now, locale) }
+    val labels = remember(currentDate, locale) {
+        DateFormatting.format(now, locale, AndroidDatePatternProvider)
+    }
     val effectiveClock = remember(vm.clockStyle, locale) {
         HeaderFormatting.effectiveClock(vm.clockStyle, locale)
     }

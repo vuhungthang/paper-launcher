@@ -110,6 +110,21 @@ class EdgeScrubControllerTest {
         assertTrue(scrub.end())
         assertFalse(scrub.end())
     }
+
+    @Test
+    fun leavingAllAppsStopsScrubBeforeAnyLetterAndNextScrubStartsFresh() {
+        var active = true
+        val scrub = EdgeScrubController(canContinue = { active }) { y ->
+            if (y < 50f) 'A' else 'B'
+        }
+        assertEquals('A', scrub.down(0f))
+        active = false
+        assertNull(scrub.move(60f))
+        assertFalse(scrub.active)
+        active = true
+        assertEquals('B', scrub.down(60f))
+        assertTrue(scrub.end())
+    }
 }
 
 class EdgeStripGeometryTest {

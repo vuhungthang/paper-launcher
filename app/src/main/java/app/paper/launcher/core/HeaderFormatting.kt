@@ -3,6 +3,7 @@ package app.paper.launcher.core
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.util.Locale
 
 interface DatePatternProvider {
@@ -161,6 +162,10 @@ object HeaderFormatting {
     private fun shortDatePattern(patterns: DatePatternProvider, locale: Locale): String =
         patterns.bestPattern(locale, "EEEMMMd")
 
+    private fun formatter(pattern: String, locale: Locale): DateTimeFormatter =
+        DateTimeFormatter.ofPattern(pattern, locale)
+            .withDecimalStyle(DecimalStyle.of(locale))
+
     fun digitalTime(
         time: LocalTime,
         locale: Locale,
@@ -168,7 +173,7 @@ object HeaderFormatting {
         patterns: DatePatternProvider,
     ): String {
         val pattern = visibleTimePattern(patterns, locale, is24Hour)
-        return DateTimeFormatter.ofPattern(pattern, locale).format(time)
+        return formatter(pattern, locale).format(time)
     }
 
     private fun spokenDigitalTime(
@@ -178,7 +183,7 @@ object HeaderFormatting {
         patterns: DatePatternProvider,
     ): String {
         val pattern = speechTimePattern(patterns, locale, is24Hour)
-        return DateTimeFormatter.ofPattern(pattern, locale).format(time)
+        return formatter(pattern, locale).format(time)
     }
 
     fun digitalReserveSamples(): List<LocalTime> = digitalSamples
@@ -190,9 +195,9 @@ object HeaderFormatting {
     ): String {
         val pattern = shortDatePattern(patterns, locale)
         return runCatching {
-            DateTimeFormatter.ofPattern(pattern, locale).format(date)
+            formatter(pattern, locale).format(date)
         }.getOrElse {
-            date.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
+            date.format(formatter("EEE, MMM d", locale))
         }
     }
 

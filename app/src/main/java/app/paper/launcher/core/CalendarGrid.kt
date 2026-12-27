@@ -4,6 +4,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
@@ -37,6 +38,10 @@ data class MonthGrid(
 object CalendarGrid {
     fun firstDayOfWeek(locale: Locale): DayOfWeek = WeekFields.of(locale).firstDayOfWeek
 
+    private fun formatter(pattern: String, locale: Locale): DateTimeFormatter =
+        DateTimeFormatter.ofPattern(pattern, locale)
+            .withDecimalStyle(DecimalStyle.of(locale))
+
     private fun orderedWeekdays(locale: Locale): List<DayOfWeek> {
         val first = firstDayOfWeek(locale)
         return (0..6).map { offset ->
@@ -51,7 +56,7 @@ object CalendarGrid {
         val first = firstDayOfWeek(locale)
         val offset = (date.dayOfWeek.value - first.value + 7) % 7
         val start = date.minusDays(offset.toLong())
-        val dayFormatter = DateTimeFormatter.ofPattern("d", locale)
+        val dayFormatter = formatter("d", locale)
         val days = (0..6).map { index ->
             val day = start.plusDays(index.toLong())
             WeekDayCell(
@@ -68,7 +73,7 @@ object CalendarGrid {
         val first = firstDayOfWeek(locale)
         val firstOfMonth = yearMonth.atDay(1)
         val offset = (firstOfMonth.dayOfWeek.value - first.value + 7) % 7
-        val dayFormatter = DateTimeFormatter.ofPattern("d", locale)
+        val dayFormatter = formatter("d", locale)
         val cells = ArrayList<MonthDayCell>()
         repeat(offset) { cells.add(MonthDayCell(day = null, label = null, isToday = false)) }
         for (day in 1..yearMonth.lengthOfMonth()) {
@@ -95,7 +100,7 @@ object CalendarGrid {
                 }
             }
         }
-        val monthName = yearMonth.format(DateTimeFormatter.ofPattern("MMMM", locale))
+        val monthName = yearMonth.format(formatter("MMMM", locale))
         return MonthGrid(
             yearMonth = yearMonth,
             monthName = monthName,

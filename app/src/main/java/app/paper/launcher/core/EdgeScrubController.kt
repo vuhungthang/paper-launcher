@@ -5,7 +5,10 @@ package app.paper.launcher.core
  * move returns a new letter only when it changes (so the caller emits exactly one
  * haptic per change), and cancel/up ends the scrub so the next down starts fresh.
  */
-class EdgeScrubController(private val letterAtY: (Float) -> Char) {
+class EdgeScrubController(
+    private val canContinue: () -> Boolean = { true },
+    private val letterAtY: (Float) -> Char,
+) {
     var active: Boolean = false
         private set
     private var lastLetter: Char? = null
@@ -19,6 +22,10 @@ class EdgeScrubController(private val letterAtY: (Float) -> Char) {
 
     fun move(y: Float): Char? {
         if (!active) return null
+        if (!canContinue()) {
+            end()
+            return null
+        }
         val letter = letterAtY(y)
         if (letter == lastLetter) return null
         lastLetter = letter
