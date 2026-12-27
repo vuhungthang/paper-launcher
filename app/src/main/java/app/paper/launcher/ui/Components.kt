@@ -3,10 +3,13 @@ package app.paper.launcher.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Shader
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -45,8 +49,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -60,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.DateLabels
+import app.paper.launcher.core.HomeGestures
 import kotlin.math.roundToInt
 
 data class InsetsInfo(
@@ -94,11 +101,93 @@ fun Modifier.consumePointerEvents(): Modifier = this.pointerInput(Unit) {
     }
 }
 
+/**
+ * Pointer-only tap/long-press handler placed inside clickable/combinedClickable so it
+ * receives the touch down first, consumes it (the clickable's pointer detector ignores
+ * consumed downs), and reports the finger-down uptimeMillis. The outer clickable keeps
+ * semantics, TalkBack actions and keyboard activation, which use callback-time uptime.
+ */
+@Composable
+internal fun Modifier.headerTapGestures(
+    onClick: ((Long) -> Unit)?,
+    onLongClick: (() -> Unit)?,
+): Modifier {
+    if (onClick == null) return this
+    val haptics = LocalHapticFeedback.current
+    val currentOnClick = rememberUpdatedState(onClick)
+    val currentOnLongClick = rememberUpdatedState(onLongClick)
+    val currentHaptics = rememberUpdatedState(haptics)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            val pointerId = down.id
+            down.consume()
+            val touchSlop = viewConfiguration.touchSlop
+            val longPressEnabled = currentOnLongClick.value != null
+            val longPressDeadline = SystemClock.uptimeMillis() + viewConfiguration.longPressTimeoutMillis
+            var longPressFired = false
+            try {
+                while (true) {
+                    val event = if (longPressEnabled && !longPressFired) {
+                        val remaining = longPressDeadline - SystemClock.uptimeMillis()
+                        if (remaining <= 0L) {
+                            longPressFired = true
+                            currentHaptics.value.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnLongClick.value?.invoke()
+                            continue
+                        }
+                        val awaited = withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                        if (awaited == null) {
+                            longPressFired = true
+                            currentHaptics.value.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnLongClick.value?.invoke()
+                            continue
+                        }
+                        awaited
+                    } else {
+                        awaitPointerEvent()
+                    }
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) {
+                        if (!longPressFired && !change.isConsumed) {
+                            change.consume()
+                            currentOnClick.value?.invoke(down.uptimeMillis)
+                        } else if (longPressFired) {
+                            change.consume()
+                        }
+                        break
+                    }
+                    if (longPressFired) {
+                        change.consume()
+                        continue
+                    }
+                    if (change.isConsumed) break
+                    if (HomeGestures.movedBeyondSlop(
+                            down.position.x,
+                            down.position.y,
+                            change.position.x,
+                            change.position.y,
+                            touchSlop,
+                        )
+                    ) {
+                        break
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+}
+
 fun Modifier.hideAccessibilityWhen(hidden: Boolean): Modifier =
     if (hidden) clearAndSetSemantics { } else this
 
 @Composable
-fun HandwrittenMark(color: Color, modifier: Modifier = Modifier) {
+fun HandwrittenMark(
+    color: Color,
+    modifier: Modifier = Modifier,
+    strokeWidth: Dp = 1.3.dp,
+) {
     Canvas(modifier) {
         val sx = size.width / 56f
         val sy = size.height / 22f
@@ -115,7 +204,7 @@ fun HandwrittenMark(color: Color, modifier: Modifier = Modifier) {
             path = path,
             color = color,
             style = Stroke(
-                width = 1.3.dp.toPx(),
+                width = strokeWidth.toPx(),
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round,
             ),
@@ -178,7 +267,7 @@ fun DateHeader(
     compact: Boolean,
     showMark: Boolean,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
+    onClick: ((Long) -> Unit)? = null,
     onClickLabel: String = "Open all apps",
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String = AccessibilityLabels.HEADER_OPTIONS_ACTION,
@@ -194,7 +283,7 @@ fun DateHeader(
                 onClickLabel = onClickLabel,
                 onLongClickLabel = onLongClickLabel,
                 onLongClick = onLongClick,
-                onClick = onClick,
+                onClick = { onClick(SystemClock.uptimeMillis()) },
             )
         } else {
             modifier.clickable(
@@ -202,12 +291,14 @@ fun DateHeader(
                 indication = null,
                 onClickLabel = onClickLabel,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { onClick(SystemClock.uptimeMillis()) },
             )
         }
-        clickModifier.semantics {
-            contentDescription = AccessibilityLabels.date(labels.weekday, labels.monthDay)
-        }
+        clickModifier
+            .headerTapGestures(onClick = onClick, onLongClick = onLongClick)
+            .semantics {
+                contentDescription = AccessibilityLabels.date(labels.weekday, labels.monthDay)
+            }
     } else {
         modifier
     }

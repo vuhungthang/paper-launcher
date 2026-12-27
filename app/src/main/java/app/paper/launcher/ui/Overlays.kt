@@ -47,6 +47,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.CalendarStyle
@@ -54,6 +56,7 @@ import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
@@ -230,17 +233,7 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         )
         Spacer(Modifier.height(24.dp))
         SectionLabel("Lettering", look)
-        OptionGroup(
-            options = listOf(
-                ChoiceOption("Print", "Print", vm.letteringStyle == LetteringStyle.PRINT, LetteringStyle.PRINT),
-                ChoiceOption("Patrick", "Patrick", vm.letteringStyle == LetteringStyle.PATRICK, LetteringStyle.PATRICK),
-                ChoiceOption("Dancing", "Dancing", vm.letteringStyle == LetteringStyle.DANCING, LetteringStyle.DANCING),
-                ChoiceOption("Caveat", "Caveat", vm.letteringStyle == LetteringStyle.CAVEAT, LetteringStyle.CAVEAT),
-                ChoiceOption("Reenie", "Reenie", vm.letteringStyle == LetteringStyle.REENIE, LetteringStyle.REENIE),
-            ),
-            look = look,
-            onSelect = { index -> vm.updateLetteringStyle(LetteringStyle.entries[index]) },
-        )
+        LetteringOptionGroup(vm = vm, look = look)
         Spacer(Modifier.height(28.dp))
         SectionLabel("Favorites", look)
         if (vm.favorites.isEmpty()) {
@@ -319,6 +312,115 @@ private fun SectionLabel(text: String, look: PaperLook) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LetteringOptionGroup(vm: LauncherViewModel, look: PaperLook) {
+    val options = listOf(
+        ChoiceOption("Print", "Print", vm.letteringStyle == LetteringStyle.PRINT, LetteringStyle.PRINT),
+        ChoiceOption("Patrick", "Patrick", vm.letteringStyle == LetteringStyle.PATRICK, LetteringStyle.PATRICK),
+        ChoiceOption("Dancing", "Dancing", vm.letteringStyle == LetteringStyle.DANCING, LetteringStyle.DANCING),
+        ChoiceOption("Caveat", "Caveat", vm.letteringStyle == LetteringStyle.CAVEAT, LetteringStyle.CAVEAT),
+        ChoiceOption("Reenie", "Reenie", vm.letteringStyle == LetteringStyle.REENIE, LetteringStyle.REENIE),
+    )
+    val spacing = 14.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().padding(top = 4.dp)) {
+        val density = LocalDensity.current
+        val textMeasurer = rememberTextMeasurer()
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val spacingPx = with(density) { spacing.toPx() }
+        val minWidthPx = with(density) { 48.dp.toPx() }
+        val endPaddingPx = with(density) { 4.dp.toPx() }
+        val itemWidths = options.map { option ->
+            val style = letteringOptionTextStyle(look, option.lettering, selected = true)
+            val textWidth = textMeasurer.measure(text = option.label, style = style).size.width.toFloat()
+            maxOf(minWidthPx, textWidth + endPaddingPx)
+        }
+        val fitsOneLine = itemWidths.sum() + spacingPx * (options.size - 1) <= maxWidthPx + 1f
+        if (fitsOneLine) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                options.forEachIndexed { index, option ->
+                    StyleOption(
+                        label = option.label,
+                        selected = option.selected,
+                        look = look,
+                        description = option.description,
+                        lettering = option.lettering,
+                    ) { vm.updateLetteringStyle(LetteringStyle.entries[index]) }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    options.take(3).forEachIndexed { offset, option ->
+                        val index = offset
+                        StyleOption(
+                            label = option.label,
+                            selected = option.selected,
+                            look = look,
+                            description = option.description,
+                            lettering = option.lettering,
+                        ) { vm.updateLetteringStyle(LetteringStyle.entries[index]) }
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    options.drop(3).forEachIndexed { offset, option ->
+                        val index = offset + 3
+                        StyleOption(
+                            label = option.label,
+                            selected = option.selected,
+                            look = look,
+                            description = option.description,
+                            lettering = option.lettering,
+                        ) { vm.updateLetteringStyle(LetteringStyle.entries[index]) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun letteringOptionTextStyle(
+    look: PaperLook,
+    lettering: LetteringStyle?,
+    selected: Boolean,
+): TextStyle {
+    val handwrittenStyle = lettering?.takeIf { LetteringPolicy.usesHandwrittenHeader(it) }
+    val alpha = when {
+        selected -> 1f
+        handwrittenStyle != null ->
+            LetteringPolicy.secondaryInkAlpha(handwrittenStyle, PaperLooks.secondaryInkAlpha)
+        else -> PaperLooks.secondaryInkAlpha
+    }
+    return if (handwrittenStyle != null) {
+        PaperType.lettering(
+            look = look,
+            style = handwrittenStyle,
+            size = 18f,
+            alpha = alpha,
+            weight = 400,
+            role = LetteringRole.WORD,
+        )
+    } else {
+        PaperType.app(
+            look = look,
+            size = 18f,
+            alpha = alpha,
+        ).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(if (selected) 600 else 400))
+    }
+}
+
 @Composable
 private fun StyleOption(
     label: String,
@@ -329,22 +431,8 @@ private fun StyleOption(
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val alpha = if (selected) 1f else PaperLooks.secondaryInkAlpha
-    val textStyle = if (lettering != null && LetteringPolicy.usesHandwrittenHeader(lettering)) {
-        PaperType.lettering(
-            look = look,
-            style = lettering,
-            size = 18f,
-            alpha = alpha,
-            weight = if (selected) 600 else 400,
-        )
-    } else {
-        PaperType.app(
-            look = look,
-            size = 18f,
-            alpha = alpha,
-        ).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(if (selected) 600 else 400))
-    }
+    val textStyle = letteringOptionTextStyle(look, lettering, selected)
+    val handwritten = lettering != null && LetteringPolicy.usesHandwrittenHeader(lettering)
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -363,11 +451,7 @@ private fun StyleOption(
         BasicText(
             text = label,
             style = textStyle,
-            overflow = if (lettering != null && LetteringPolicy.usesHandwrittenHeader(lettering)) {
-                TextOverflow.Visible
-            } else {
-                TextOverflow.Clip
-            },
+            overflow = if (handwritten) TextOverflow.Visible else TextOverflow.Clip,
         )
     }
 }

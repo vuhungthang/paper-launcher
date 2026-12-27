@@ -87,10 +87,10 @@ fun HomeScreen(
         )
         val visibleFavorites = vm.visibleFavorites
         val defaultHeader = LetteringPolicy.usesDefaultHeader(vm.clockStyle, vm.calendarStyle, lettering)
-        val dispatchHeaderAction: (Boolean) -> Unit = remember(vm) {
-            { longPress ->
+        val dispatchHeaderAction: (Boolean, Long) -> Unit = remember(vm) {
+            { longPress, tapUptimeMs ->
                 when (HomeGestures.headerAction(longPress)) {
-                    HomeGestures.HeaderAction.OPEN_ALL_APPS -> vm.openAllAppsFromHeaderTap()
+                    HomeGestures.HeaderAction.OPEN_ALL_APPS -> vm.openAllAppsFromHeaderTap(tapUptimeMs)
                     HomeGestures.HeaderAction.OPEN_OPTIONS -> vm.openOptions()
                 }
             }
@@ -157,7 +157,7 @@ fun HomeScreen(
                                         longPressEligible = false
                                         longPressFired = true
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        dispatchHeaderAction(true)
+                                        dispatchHeaderAction(true, SystemClock.uptimeMillis())
                                         continue
                                     }
                                     val awaited = withTimeoutOrNull(remaining) { awaitPointerEvent() }
@@ -165,7 +165,7 @@ fun HomeScreen(
                                         longPressEligible = false
                                         longPressFired = true
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        dispatchHeaderAction(true)
+                                        dispatchHeaderAction(true, SystemClock.uptimeMillis())
                                         continue
                                     }
                                     awaited
@@ -212,8 +212,8 @@ fun HomeScreen(
                         labels = labels,
                         compact = compactHeight,
                         showMark = true,
-                        onClick = { dispatchHeaderAction(false) },
-                        onLongClick = { dispatchHeaderAction(true) },
+                        onClick = { tapUptimeMs -> dispatchHeaderAction(false, tapUptimeMs) },
+                        onLongClick = { dispatchHeaderAction(true, SystemClock.uptimeMillis()) },
                         modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                     )
                 } else {
@@ -226,8 +226,8 @@ fun HomeScreen(
                         is24Hour = is24Hour,
                         compact = compactHeight,
                         showMark = true,
-                        onClick = { dispatchHeaderAction(false) },
-                        onLongClick = { dispatchHeaderAction(true) },
+                        onClick = { tapUptimeMs -> dispatchHeaderAction(false, tapUptimeMs) },
+                        onLongClick = { dispatchHeaderAction(true, SystemClock.uptimeMillis()) },
                         modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                     )
                 }

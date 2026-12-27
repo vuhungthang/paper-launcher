@@ -99,8 +99,8 @@ fun AllAppsScreen(
                     labels = labels,
                     compact = true,
                     showMark = false,
-                    onClick = {
-                        if (vm.returnHomeFromHeaderTap()) {
+                    onClick = { tapUptimeMs ->
+                        if (vm.returnHomeFromHeaderTap(tapUptimeMs)) {
                             focusManager.clearFocus()
                         }
                     },

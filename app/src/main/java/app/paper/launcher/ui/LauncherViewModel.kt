@@ -864,23 +864,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         scrollRequest = ScrollRequest(letter = null, top = true, nonce = ++scrollNonce)
     }
 
-    fun openAllAppsFromHeaderTap() {
-        val now = SystemClock.uptimeMillis()
-        if (!HeaderTapGuard.allowTapNavigation(now, lastHeaderTapNavigationUptimeMs)) return
+    fun openAllAppsFromHeaderTap(tapUptimeMs: Long = SystemClock.uptimeMillis()) {
+        if (!HeaderTapGuard.allowTapNavigation(tapUptimeMs, lastHeaderTapNavigationUptimeMs)) return
         if (screen != LauncherScreen.HOME) return
         openAllApps()
         if (screen == LauncherScreen.ALL_APPS) {
-            lastHeaderTapNavigationUptimeMs = SystemClock.uptimeMillis()
+            lastHeaderTapNavigationUptimeMs = tapUptimeMs
         }
     }
 
-    fun returnHomeFromHeaderTap(): Boolean {
+    fun returnHomeFromHeaderTap(tapUptimeMs: Long = SystemClock.uptimeMillis()): Boolean {
         if (screen != LauncherScreen.ALL_APPS) return false
-        val now = SystemClock.uptimeMillis()
-        if (!HeaderTapGuard.allowTapNavigation(now, lastHeaderTapNavigationUptimeMs)) return false
+        if (!HeaderTapGuard.allowTapNavigation(tapUptimeMs, lastHeaderTapNavigationUptimeMs)) return false
         goHome()
         if (screen == LauncherScreen.HOME) {
-            lastHeaderTapNavigationUptimeMs = SystemClock.uptimeMillis()
+            lastHeaderTapNavigationUptimeMs = tapUptimeMs
             return true
         }
         return false
@@ -894,6 +892,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun beginAlphabet(letter: Char) {
         if (screen != LauncherScreen.ALL_APPS) {
+            lastHeaderTapNavigationUptimeMs = null
             screen = LauncherScreen.ALL_APPS
             if (query.isNotEmpty()) query = ""
             recomputeGroupingSync()

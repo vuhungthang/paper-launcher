@@ -1,5 +1,8 @@
 package app.paper.launcher.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.CalendarGrid
 import app.paper.launcher.core.CalendarStyle
@@ -55,6 +60,7 @@ import app.paper.launcher.core.HeaderLayoutPolicy
 import app.paper.launcher.core.HeaderMetrics
 import app.paper.launcher.core.HomeCompactLayout
 import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.MonthGrid
 import app.paper.launcher.core.TimeWords
@@ -70,6 +76,8 @@ import kotlin.math.sin
 internal data class HomeHeaderState(
     val choice: HeaderChoice,
     val lettering: LetteringStyle,
+    val dayNumberFitFactor: Float,
+    val cellWidthPx: Float,
     val digitalText: String,
     val shortDate: String,
     val weekRow: WeekRow,
@@ -85,7 +93,13 @@ private fun digitalStyle(
 ): TextStyle = if (lettering == LetteringStyle.PRINT) {
     PaperType.date(look, compact)
 } else {
-    PaperType.lettering(look, lettering, if (compact) 29.0f else 35.1f, weight = 400)
+    PaperType.lettering(
+        look = look,
+        style = lettering,
+        size = if (compact) 29.0f else 35.1f,
+        weight = 400,
+        role = LetteringRole.DIGIT,
+    )
 }
 
 private fun wordsStyle(
@@ -95,7 +109,12 @@ private fun wordsStyle(
 ): TextStyle = if (lettering == LetteringStyle.PRINT) {
     PaperType.dateItalic(look, if (compact) 24.0f else 29.0f)
 } else {
-    PaperType.lettering(look, lettering, if (compact) 24.0f else 29.0f)
+    PaperType.lettering(
+        look = look,
+        style = lettering,
+        size = if (compact) 24.0f else 29.0f,
+        role = LetteringRole.WORD,
+    )
 }
 
 private fun shortDateStyle(
@@ -105,7 +124,12 @@ private fun shortDateStyle(
 ): TextStyle = if (lettering == LetteringStyle.PRINT) {
     PaperType.dateItalic(look, if (compact) 24.0f else 29.0f)
 } else {
-    PaperType.lettering(look, lettering, if (compact) 24.0f else 29.0f)
+    PaperType.lettering(
+        look = look,
+        style = lettering,
+        size = if (compact) 24.0f else 29.0f,
+        role = LetteringRole.WORD,
+    )
 }
 
 private fun fullWeekdayStyle(
@@ -115,7 +139,18 @@ private fun fullWeekdayStyle(
 ): TextStyle = if (lettering == LetteringStyle.PRINT) {
     PaperType.date(look, compact)
 } else {
-    PaperType.lettering(look, lettering, if (compact) 29.0f else 35.1f, weight = 400)
+    PaperType.lettering(
+        look = look,
+        style = lettering,
+        size = if (compact) 29.0f else 35.1f,
+        weight = 400,
+        role = LetteringRole.WORD,
+        lineHeightSp = if (compact) {
+            HeaderMetrics.HANDWRITTEN_FULL_DATE_COMPACT_LINE_HEIGHT_SP
+        } else {
+            HeaderMetrics.HANDWRITTEN_FULL_DATE_LINE_HEIGHT_SP
+        },
+    )
 }
 
 private fun fullMonthDayStyle(
@@ -125,7 +160,17 @@ private fun fullMonthDayStyle(
 ): TextStyle = if (lettering == LetteringStyle.PRINT) {
     PaperType.dateItalic(look, if (compact) 29.0f else 35.1f)
 } else {
-    PaperType.lettering(look, lettering, if (compact) 29.0f else 35.1f)
+    PaperType.lettering(
+        look = look,
+        style = lettering,
+        size = if (compact) 29.0f else 35.1f,
+        role = LetteringRole.WORD,
+        lineHeightSp = if (compact) {
+            HeaderMetrics.HANDWRITTEN_FULL_DATE_COMPACT_LINE_HEIGHT_SP
+        } else {
+            HeaderMetrics.HANDWRITTEN_FULL_DATE_LINE_HEIGHT_SP
+        },
+    )
 }
 
 private fun weekLabelStyle(
@@ -143,7 +188,8 @@ private fun weekLabelStyle(
         look = look,
         style = lettering,
         size = if (compact) 10.5f else 11.4f,
-        alpha = PaperLooks.secondaryInkAlpha,
+        alpha = LetteringPolicy.secondaryInkAlpha(lettering, PaperLooks.secondaryInkAlpha),
+        role = LetteringRole.WEEKDAY,
     )
 }
 
@@ -152,13 +198,19 @@ private fun weekDayStyle(
     compact: Boolean,
     today: Boolean,
     lettering: LetteringStyle,
+    fitFactor: Float,
 ): TextStyle {
     if (lettering != LetteringStyle.PRINT) {
         return PaperType.lettering(
             look = look,
             style = lettering,
-            size = if (compact) 15.0f else 16.0f,
-            alpha = if (today) 1f else PaperLooks.secondaryInkAlpha,
+            size = (if (compact) 15.0f else 16.0f) * fitFactor,
+            alpha = if (today) {
+                1f
+            } else {
+                LetteringPolicy.secondaryInkAlpha(lettering, PaperLooks.secondaryInkAlpha)
+            },
+            role = LetteringRole.DIGIT,
         )
     }
     val base = PaperType.app(look, if (compact) 15.0f else 16.0f).copy(
@@ -182,7 +234,12 @@ private fun monthTitleStyle(
 ): TextStyle = if (lettering == LetteringStyle.PRINT) {
     PaperType.dateItalic(look, if (compact) 18.0f else 20.6f)
 } else {
-    PaperType.lettering(look, lettering, if (compact) 18.0f else 20.6f)
+    PaperType.lettering(
+        look = look,
+        style = lettering,
+        size = if (compact) 18.0f else 20.6f,
+        role = LetteringRole.MONTH_TITLE,
+    )
 }
 
 private fun monthWeekdayStyle(
@@ -200,7 +257,8 @@ private fun monthWeekdayStyle(
         look = look,
         style = lettering,
         size = if (compact) 9.9f else 10.5f,
-        alpha = PaperLooks.secondaryInkAlpha,
+        alpha = LetteringPolicy.secondaryInkAlpha(lettering, PaperLooks.secondaryInkAlpha),
+        role = LetteringRole.WEEKDAY,
     )
 }
 
@@ -209,13 +267,24 @@ private fun monthDayStyle(
     compact: Boolean,
     today: Boolean,
     lettering: LetteringStyle,
+    fitFactor: Float,
 ): TextStyle {
     if (lettering != LetteringStyle.PRINT) {
         return PaperType.lettering(
             look = look,
             style = lettering,
-            size = if (compact) 12.5f else 13.5f,
-            alpha = if (today) 1f else PaperLooks.secondaryInkAlpha,
+            size = (if (compact) 12.5f else 13.5f) * fitFactor,
+            alpha = if (today) {
+                1f
+            } else {
+                LetteringPolicy.secondaryInkAlpha(lettering, PaperLooks.secondaryInkAlpha)
+            },
+            role = LetteringRole.DIGIT,
+            lineHeightSp = if (compact) {
+                HeaderMetrics.HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP
+            } else {
+                HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP
+            },
         )
     }
     val base = PaperType.app(look, if (compact) 12.5f else 13.5f).copy(
@@ -300,6 +369,58 @@ internal fun rememberHomeHeaderState(
     val monthGrid = remember(yearMonth, date, locale) {
         CalendarGrid.month(yearMonth, date, locale)
     }
+    val cellWidthPx = (headerWidthPx / 7f).coerceAtLeast(1f)
+    val letteringTypeface = rememberLetteringTypeface(lettering)
+    val dayNumberFitFactor = remember(
+        headerWidthPx,
+        density,
+        compact,
+        lettering,
+        locale,
+        letteringTypeface,
+        weekRow,
+        monthGrid,
+    ) {
+        if (lettering == LetteringStyle.PRINT || letteringTypeface == null) {
+            1f
+        } else {
+            val paint = letteringPaint(letteringTypeface)
+            val metrics = LetteringPolicy.metrics(lettering)
+            val strokePx = with(density) { HeaderMetrics.TODAY_PEN_STROKE_DP.dp.toPx() }
+            val clearancePx = with(density) {
+                HeaderMetrics.TODAY_PEN_NEIGHBOR_CLEARANCE_DP.dp.toPx()
+            }
+            fun factorFor(labels: List<String>, baseSizeSp: Float): Float {
+                if (labels.isEmpty()) return 1f
+                val sizePx = with(density) { (baseSizeSp * metrics.digitScale).sp.toPx() }
+                var minInkLeft = Float.MAX_VALUE
+                var maxInkRight = -Float.MAX_VALUE
+                var maxAdvance = 0f
+                for (label in labels) {
+                    val ink = measureLetteringInk(paint, label, sizePx)
+                    if (ink.left < minInkLeft) minInkLeft = ink.left
+                    if (ink.right > maxInkRight) maxInkRight = ink.right
+                    if (ink.advance > maxAdvance) maxAdvance = ink.advance
+                }
+                return LetteringPolicy.dayNumberFitFactor(
+                    cellWidthPx = cellWidthPx,
+                    maxAdvancePx = maxAdvance,
+                    maxInkSpanPx = maxInkRight - minInkLeft,
+                    strokePx = strokePx,
+                    neighborClearancePx = clearancePx,
+                )
+            }
+            val weekFactor = factorFor(
+                weekRow.days.map { it.dayLabel },
+                if (compact) 15.0f else 16.0f,
+            )
+            val monthFactor = factorFor(
+                monthGrid.weeks.flatMap { it }.mapNotNull { it.label },
+                if (compact) 12.5f else 13.5f,
+            )
+            minOf(weekFactor, monthFactor)
+        }
+    }
 
     val wordsHeightDp = if (needsWords) {
         remember(headerWidthPx, density, locale, look, compact, lettering) {
@@ -334,6 +455,7 @@ internal fun rememberHomeHeaderState(
         look,
         compact,
         lettering,
+        dayNumberFitFactor,
         labels,
         shortDate,
         weekRow,
@@ -370,7 +492,8 @@ internal fun rememberHomeHeaderState(
                     weekLabelStyle(look, compact, lettering), cellWidthPx,
                 ) + HeaderMetrics.WEEK_ROW_GAP_DP + measureTextHeightDp(
                     textMeasurer, density, cell.dayLabel,
-                    weekDayStyle(look, compact, today = false, lettering = lettering), cellWidthPx,
+                    weekDayStyle(look, compact, today = false, lettering = lettering, fitFactor = dayNumberFitFactor),
+                    cellWidthPx,
                 ) + HeaderMetrics.TODAY_MARK_GAP_DP + HeaderMetrics.TODAY_MARK_HEIGHT_DP
             }
         } else {
@@ -387,7 +510,9 @@ internal fun rememberHomeHeaderState(
                     monthWeekdayStyle(look, compact, lettering), cellWidthPx,
                 )
             }
-            val dayStyle = monthDayStyle(look, compact, today = false, lettering = lettering)
+            val dayStyle = monthDayStyle(
+                look, compact, today = false, lettering = lettering, fitFactor = dayNumberFitFactor,
+            )
             val weekHeights = monthGrid.weeks.map { week ->
                 val maxDay = week.mapNotNull { it.label }.maxOfOrNull { label ->
                     measureTextHeightDp(textMeasurer, density, label, dayStyle, cellWidthPx)
@@ -453,6 +578,8 @@ internal fun rememberHomeHeaderState(
     return HomeHeaderState(
         choice = choice,
         lettering = lettering,
+        dayNumberFitFactor = dayNumberFitFactor,
+        cellWidthPx = cellWidthPx,
         digitalText = digitalText,
         shortDate = shortDate,
         weekRow = weekRow,
@@ -474,11 +601,12 @@ internal fun HomeHeader(
     compact: Boolean,
     showMark: Boolean,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
+    onClick: ((Long) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String = AccessibilityLabels.HEADER_OPTIONS_ACTION,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val typeface = rememberLetteringTypeface(state.lettering)
     val time = now.toLocalTime()
     val clockDescription = HeaderFormatting.spokenTime(
         time = time,
@@ -500,7 +628,7 @@ internal fun HomeHeader(
                 onClickLabel = "Open all apps",
                 onLongClickLabel = onLongClickLabel,
                 onLongClick = onLongClick,
-                onClick = onClick,
+                onClick = { onClick(SystemClock.uptimeMillis()) },
             )
         } else {
             modifier.clickable(
@@ -508,12 +636,14 @@ internal fun HomeHeader(
                 indication = null,
                 onClickLabel = "Open all apps",
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { onClick(SystemClock.uptimeMillis()) },
             )
         }
-        clickModifier.semantics {
-            contentDescription = description
-        }
+        clickModifier
+            .headerTapGestures(onClick = onClick, onLongClick = onLongClick)
+            .semantics {
+                contentDescription = description
+            }
     } else {
         modifier
     }
@@ -526,6 +656,7 @@ internal fun HomeHeader(
                     state = state,
                     look = look,
                     compact = compact,
+                    typeface = typeface,
                 )
                 val clockCalendarGap = if (state.choice.clock == ClockStyle.ANALOG) {
                     HeaderMetrics.ANALOG_CALENDAR_GAP_DP
@@ -540,11 +671,22 @@ internal fun HomeHeader(
                 state = state,
                 look = look,
                 compact = compact,
+                typeface = typeface,
             )
             if (showMark) {
                 Spacer(Modifier.height(HeaderMetrics.MARK_TOP_GAP_DP.dp))
+                val handwritten = LetteringPolicy.usesHandwrittenHeader(state.lettering)
                 HandwrittenMark(
-                    color = look.ink,
+                    color = if (handwritten) {
+                        look.ink.copy(alpha = LetteringPolicy.HANDWRITTEN_MARK_ALPHA)
+                    } else {
+                        look.ink
+                    },
+                    strokeWidth = if (handwritten) {
+                        LetteringPolicy.HANDWRITTEN_MARK_STROKE_DP.dp
+                    } else {
+                        1.3.dp
+                    },
                     modifier = Modifier.size(width = 42.7.dp, height = HeaderMetrics.MARK_HEIGHT_DP.dp),
                 )
             }
@@ -559,19 +701,54 @@ private fun HomeClock(
     state: HomeHeaderState,
     look: PaperLook,
     compact: Boolean,
+    typeface: Typeface?,
 ) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     when (clock) {
         ClockStyle.NONE -> Unit
-        ClockStyle.DIGITAL -> BasicText(
-            text = state.digitalText,
-            style = digitalStyle(look, compact, state.lettering),
-            overflow = if (LetteringPolicy.usesHandwrittenHeader(state.lettering)) {
-                TextOverflow.Visible
-            } else {
-                TextOverflow.Clip
-            },
-            modifier = Modifier.heightIn(min = state.digitalReservedHeightDp.dp),
-        )
+        ClockStyle.DIGITAL -> {
+            val digitalStyle = digitalStyle(look, compact, state.lettering)
+            val opticalInset = remember(
+                state.lettering,
+                state.digitalText,
+                compact,
+                look,
+                typeface,
+                density,
+                layoutDirection,
+            ) {
+                if (state.lettering == LetteringStyle.PRINT ||
+                    typeface == null ||
+                    state.digitalText.isEmpty() ||
+                    layoutDirection != LayoutDirection.Ltr
+                ) {
+                    0.dp
+                } else {
+                    val paint = letteringPaint(typeface)
+                    val sizePx = with(density) { digitalStyle.fontSize.toPx() }
+                    val firstCodePoint = state.digitalText.codePointAt(0)
+                    val firstChar = String(Character.toChars(firstCodePoint))
+                    val ink = measureLetteringInk(paint, firstChar, sizePx)
+                    with(density) { (-ink.left).toDp() }
+                }
+            }
+            val baseModifier = Modifier.heightIn(min = state.digitalReservedHeightDp.dp)
+            BasicText(
+                text = state.digitalText,
+                style = digitalStyle,
+                overflow = if (LetteringPolicy.usesHandwrittenHeader(state.lettering)) {
+                    TextOverflow.Visible
+                } else {
+                    TextOverflow.Clip
+                },
+                modifier = if (opticalInset == 0.dp) {
+                    baseModifier
+                } else {
+                    baseModifier.offset(x = opticalInset)
+                },
+            )
+        }
         ClockStyle.WORDS -> BasicText(
             text = TimeWords.words(time),
             style = wordsStyle(look, compact, state.lettering),
@@ -645,7 +822,7 @@ private val PEN_TICK_OUTER = floatArrayOf(
 @Composable
 private fun HandwrittenAnalogClock(time: LocalTime, look: PaperLook) {
     Canvas(Modifier.size(HeaderMetrics.ANALOG_SIZE_DP.dp)) {
-        val faceStroke = 1.2.dp.toPx()
+        val faceStroke = 1.0.dp.toPx()
         val center = Offset(size.width / 2f, size.height / 2f)
         val faceRadius = (size.minDimension / 2f - faceStroke / 2f) / 1.025f
         drawPath(
@@ -742,6 +919,7 @@ private fun HomeCalendar(
     state: HomeHeaderState,
     look: PaperLook,
     compact: Boolean,
+    typeface: Typeface?,
 ) {
     when (calendar) {
         CalendarStyle.FULL -> {
@@ -773,8 +951,24 @@ private fun HomeCalendar(
                 TextOverflow.Clip
             },
         )
-        CalendarStyle.WEEK -> WeekRowContent(state.weekRow, look, compact, state.lettering)
-        CalendarStyle.MONTH -> MonthGridContent(state.monthGrid, look, compact, state.lettering)
+        CalendarStyle.WEEK -> WeekRowContent(
+            row = state.weekRow,
+            look = look,
+            compact = compact,
+            lettering = state.lettering,
+            fitFactor = state.dayNumberFitFactor,
+            typeface = typeface,
+            cellWidthPx = state.cellWidthPx,
+        )
+        CalendarStyle.MONTH -> MonthGridContent(
+            grid = state.monthGrid,
+            look = look,
+            compact = compact,
+            lettering = state.lettering,
+            fitFactor = state.dayNumberFitFactor,
+            typeface = typeface,
+            cellWidthPx = state.cellWidthPx,
+        )
     }
 }
 
@@ -784,9 +978,16 @@ private fun WeekRowContent(
     look: PaperLook,
     compact: Boolean,
     lettering: LetteringStyle,
+    fitFactor: Float,
+    typeface: Typeface?,
+    cellWidthPx: Float,
 ) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val logicalLabels = row.days.map { it.label }
+    val physicalLabels: List<String?> = if (rtl) logicalLabels.reversed() else logicalLabels
     Row(Modifier.fillMaxWidth()) {
-        row.days.forEach { cell ->
+        row.days.forEachIndexed { index, cell ->
+            val physicalColumn = if (rtl) row.days.lastIndex - index else index
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.Start,
@@ -804,10 +1005,15 @@ private fun WeekRowContent(
                 Spacer(Modifier.height(HeaderMetrics.WEEK_ROW_GAP_DP.dp))
                 DayNumberText(
                     text = cell.dayLabel,
-                    style = weekDayStyle(look, compact, cell.isToday, lettering),
+                    style = weekDayStyle(look, compact, cell.isToday, lettering, fitFactor),
                     today = cell.isToday,
                     look = look,
                     lettering = lettering,
+                    typeface = typeface,
+                    circleRowLabels = physicalLabels,
+                    circleColumn = physicalColumn,
+                    cellWidthPx = cellWidthPx,
+                    rtl = rtl,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -821,7 +1027,11 @@ private fun MonthGridContent(
     look: PaperLook,
     compact: Boolean,
     lettering: LetteringStyle,
+    fitFactor: Float,
+    typeface: Typeface?,
+    cellWidthPx: Float,
 ) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     BasicText(
         text = grid.monthName,
         style = monthTitleStyle(look, compact, lettering),
@@ -851,12 +1061,15 @@ private fun MonthGridContent(
         if (weekIndex > 0) {
             Spacer(Modifier.height(HeaderMetrics.MONTH_ROW_GAP_DP.dp))
         }
+        val logicalLabels = week.map { it.label }
+        val physicalLabels: List<String?> = if (rtl) logicalLabels.reversed() else logicalLabels
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP.dp),
         ) {
-            week.forEach { cell ->
+            week.forEachIndexed { index, cell ->
+                val physicalColumn = if (rtl) week.lastIndex - index else index
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.Start,
@@ -864,10 +1077,17 @@ private fun MonthGridContent(
                     if (cell.label != null) {
                         DayNumberText(
                             text = cell.label,
-                            style = monthDayStyle(look, compact, cell.isToday, lettering),
+                            style = monthDayStyle(
+                                look, compact, cell.isToday, lettering, fitFactor,
+                            ),
                             today = cell.isToday,
                             look = look,
                             lettering = lettering,
+                            typeface = typeface,
+                            circleRowLabels = physicalLabels,
+                            circleColumn = physicalColumn,
+                            cellWidthPx = cellWidthPx,
+                            rtl = rtl,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -892,15 +1112,22 @@ private fun DayNumberText(
     today: Boolean,
     look: PaperLook,
     lettering: LetteringStyle,
+    typeface: Typeface?,
+    circleRowLabels: List<String?>,
+    circleColumn: Int,
+    cellWidthPx: Float,
+    rtl: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var bounds by remember { mutableStateOf(DayTextBounds()) }
     val layoutDirection = LocalLayoutDirection.current
+    val inkPaint = remember(typeface) { typeface?.let(::letteringPaint) }
+    val handwritten = LetteringPolicy.usesHandwrittenHeader(lettering)
     Box(
         modifier = modifier
             .drawBehind {
                 if (!today) return@drawBehind
-                if (lettering == LetteringStyle.PRINT) {
+                if (!handwritten) {
                     val stroke = HeaderMetrics.TODAY_MARK_HEIGHT_DP.dp.toPx()
                     val y = bounds.baseline +
                         HeaderMetrics.TODAY_MARK_GAP_DP.dp.toPx() +
@@ -919,10 +1146,13 @@ private fun DayNumberText(
                     drawPenCircle(
                         color = look.accent,
                         bounds = bounds,
+                        text = text,
+                        paint = inkPaint,
                         fontSizePx = with(this) { style.fontSize.toPx() },
-                        boxWidth = size.width,
-                        boxHeight = size.height,
-                        rtl = layoutDirection == LayoutDirection.Rtl,
+                        rowLabels = circleRowLabels,
+                        column = circleColumn,
+                        cellWidthPx = cellWidthPx,
+                        rtl = rtl,
                     )
                 }
             }
@@ -933,11 +1163,9 @@ private fun DayNumberText(
         BasicText(
             text = text,
             style = style,
-            overflow = if (LetteringPolicy.usesHandwrittenHeader(lettering)) {
-                TextOverflow.Visible
-            } else {
-                TextOverflow.Clip
-            },
+            maxLines = if (handwritten) 1 else Int.MAX_VALUE,
+            softWrap = !handwritten,
+            overflow = if (handwritten) TextOverflow.Visible else TextOverflow.Clip,
             onTextLayout = { result ->
                 bounds = DayTextBounds(
                     baseline = result.firstBaseline,
@@ -955,32 +1183,67 @@ private fun DayNumberText(
 private fun DrawScope.drawPenCircle(
     color: androidx.compose.ui.graphics.Color,
     bounds: DayTextBounds,
+    text: String,
+    paint: Paint?,
     fontSizePx: Float,
-    boxWidth: Float,
-    boxHeight: Float,
+    rowLabels: List<String?>,
+    column: Int,
+    cellWidthPx: Float,
     rtl: Boolean,
 ) {
-    if (bounds.lineRight <= bounds.lineLeft || fontSizePx <= 0f) return
-    val stroke = 1.15.dp.toPx()
-    val textWidth = (bounds.lineRight - bounds.lineLeft).coerceAtLeast(fontSizePx * 0.30f)
-    val centerX = (bounds.lineLeft + bounds.lineRight) / 2f
-    val desiredRx = textWidth / 2f + fontSizePx * 0.16f
-    val maxRx = if (rtl) {
-        centerX
-    } else {
-        boxWidth - centerX
+    if (paint == null || fontSizePx <= 0f || bounds.lineBottom <= bounds.lineTop) return
+    val stroke = HeaderMetrics.TODAY_PEN_STROKE_DP.dp.toPx()
+    val sideGap = HeaderMetrics.TODAY_PEN_SIDE_GAP_DP.dp.toPx()
+    val verticalGap = HeaderMetrics.TODAY_PEN_VERTICAL_GAP_DP.dp.toPx()
+    val neighborClearance = HeaderMetrics.TODAY_PEN_NEIGHBOR_CLEARANCE_DP.dp.toPx()
+    val outerMargin = HeaderMetrics.TODAY_PEN_OUTER_MARGIN_DP.dp.toPx()
+    val width = cellWidthPx.coerceAtLeast(1f)
+    val todayInk = measureLetteringInk(paint, text, fontSizePx)
+    val inkLeft = bounds.lineLeft + todayInk.left
+    val inkRight = bounds.lineLeft + todayInk.right
+    val inkTop = bounds.baseline + todayInk.top
+    val inkBottom = bounds.baseline + todayInk.bottom
+    val inkWidth = (inkRight - inkLeft).coerceAtLeast(1f)
+    val inkHeight = (inkBottom - inkTop).coerceAtLeast(1f)
+    val centerX = (inkLeft + inkRight) / 2f
+    val centerY = (inkTop + inkBottom) / 2f
+
+    var leftBound = -column * width - outerMargin
+    for (index in column - 1 downTo 0) {
+        val label = rowLabels.getOrNull(index) ?: continue
+        val ink = measureLetteringInk(paint, label, fontSizePx)
+        val origin = if (rtl) width - ink.advance else 0f
+        leftBound = index * width + origin + ink.right - column * width
+        break
     }
-    val rx = minOf(desiredRx, maxRx.coerceAtLeast(textWidth / 2f))
-    val lineHeight = (bounds.lineBottom - bounds.lineTop).coerceAtLeast(fontSizePx)
-    val maxRy = (lineHeight / 2f - stroke * 0.5f).coerceAtLeast(fontSizePx * 0.30f)
-    val ry = minOf(fontSizePx * 0.47f, maxRy)
-    val desiredCenterY = bounds.baseline - fontSizePx * 0.34f
-    val centerY = desiredCenterY.coerceIn(
-        bounds.lineTop + ry + stroke * 0.5f,
-        (bounds.lineBottom - ry - stroke * 0.5f).coerceAtLeast(bounds.lineTop + ry + stroke * 0.5f),
+    var rightBound = (rowLabels.size - column) * width + outerMargin
+    for (index in column + 1 until rowLabels.size) {
+        val label = rowLabels.getOrNull(index) ?: continue
+        val ink = measureLetteringInk(paint, label, fontSizePx)
+        val origin = if (rtl) width - ink.advance else 0f
+        rightBound = index * width + origin + ink.left - column * width
+        break
+    }
+
+    val maxRadiusX = minOf(centerX - leftBound, rightBound - centerX) -
+        neighborClearance - stroke / 2f
+    val radiusX = LetteringPolicy.penCircleRadius(
+        inkHalfPx = inkWidth / 2f,
+        desiredGapPx = sideGap,
+        availableStrokeCenterMaxPx = maxRadiusX,
+        strokeHalfPx = stroke / 2f,
     )
+
+    val maxRadiusY = minOf(centerY - bounds.lineTop, bounds.lineBottom - centerY) - stroke / 2f
+    val radiusY = LetteringPolicy.penCircleRadius(
+        inkHalfPx = inkHeight / 2f,
+        desiredGapPx = verticalGap,
+        availableStrokeCenterMaxPx = maxRadiusY,
+        strokeHalfPx = stroke / 2f,
+    )
+
     drawPath(
-        path = penCirclePath(centerX, centerY, rx, ry),
+        path = penCirclePath(centerX, centerY, radiusX, radiusY),
         color = color,
         style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )

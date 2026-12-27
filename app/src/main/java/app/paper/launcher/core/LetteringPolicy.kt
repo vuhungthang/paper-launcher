@@ -21,43 +21,102 @@ enum class LetteringStyle(val stored: String) {
     }
 }
 
+enum class LetteringRole {
+    WORD,
+    DIGIT,
+    MONTH_TITLE,
+    WEEKDAY,
+}
+
 data class LetteringMetrics(
     val sizeScale: Float,
+    val digitScale: Float,
+    val monthTitleScale: Float,
+    val weekdayScale: Float,
     val lineHeightFactor: Float,
-    val xHeightEm: Float,
-    val capHeightEm: Float,
+    val digitHeightEm: Float,
+    val monthNameHeightEm: Float,
+    val weekdayInitialHeightEm: Float,
+    val wordsHeightEm: Float,
 )
 
 object LetteringPolicy {
-    // Mean of the printed header's Newsreader (.426/.670) and Inter (.546/.728)
-    // x-height/cap-height ratios: handwriting fonts are matched to that visual size.
-    private const val PRINT_X_HEIGHT_EM = 0.486f
-    private const val PRINT_CAP_HEIGHT_EM = 0.699f
+    const val PRINT_DIGIT_HEIGHT_EM = 0.735f
+    const val PRINT_WEEKDAY_INITIAL_HEIGHT_EM = 0.728f
+    const val REENIE_SECONDARY_INK_ALPHA = 0.86f
+    const val HANDWRITTEN_MARK_STROKE_DP = 1.1f
+    const val HANDWRITTEN_MARK_ALPHA = 0.75f
 
     private fun metrics(
-        xHeightEm: Float,
-        capHeightEm: Float,
+        sizeScale: Float,
+        digitHeightEm: Float,
+        monthNameHeightEm: Float,
+        monthTitleScale: Float,
+        weekdayInitialHeightEm: Float,
+        wordsHeightEm: Float,
         lineHeightFactor: Float,
-    ): LetteringMetrics {
-        val scale = ((PRINT_X_HEIGHT_EM / xHeightEm) + (PRINT_CAP_HEIGHT_EM / capHeightEm)) / 2f
-        return LetteringMetrics(
-            sizeScale = scale,
-            lineHeightFactor = lineHeightFactor,
-            xHeightEm = xHeightEm,
-            capHeightEm = capHeightEm,
-        )
-    }
+    ): LetteringMetrics = LetteringMetrics(
+        sizeScale = sizeScale,
+        digitScale = PRINT_DIGIT_HEIGHT_EM / digitHeightEm,
+        monthTitleScale = monthTitleScale,
+        weekdayScale = PRINT_WEEKDAY_INITIAL_HEIGHT_EM / weekdayInitialHeightEm,
+        lineHeightFactor = lineHeightFactor,
+        digitHeightEm = digitHeightEm,
+        monthNameHeightEm = monthNameHeightEm,
+        weekdayInitialHeightEm = weekdayInitialHeightEm,
+        wordsHeightEm = wordsHeightEm,
+    )
 
     private val PRINT_METRICS = LetteringMetrics(
         sizeScale = 1f,
+        digitScale = 1f,
+        monthTitleScale = 1f,
+        weekdayScale = 1f,
         lineHeightFactor = 1f,
-        xHeightEm = PRINT_X_HEIGHT_EM,
-        capHeightEm = PRINT_CAP_HEIGHT_EM,
+        digitHeightEm = 0.7415f,
+        monthNameHeightEm = 0.735f,
+        weekdayInitialHeightEm = 0.737f,
+        wordsHeightEm = 0.821f,
     )
-    private val PATRICK_METRICS = metrics(xHeightEm = 0.467f, capHeightEm = 0.661f, lineHeightFactor = 1.40f)
-    private val DANCING_METRICS = metrics(xHeightEm = 0.332f, capHeightEm = 0.720f, lineHeightFactor = 1.45f)
-    private val CAVEAT_METRICS = metrics(xHeightEm = 0.400f, capHeightEm = 0.610f, lineHeightFactor = 1.33f)
-    private val REENIE_METRICS = metrics(xHeightEm = 0.500f, capHeightEm = 0.700f, lineHeightFactor = 1.19f)
+
+    // Heights measured from the real TTF glyph bounds (not OS/2 approximations).
+    // Digit target 0.735em => 25.8dp at clock 35.1sp, 11.76/9.92dp at day 16/13.5sp.
+    private val PATRICK_METRICS = metrics(
+        sizeScale = 1.049087f,
+        digitHeightEm = 0.6710f,
+        monthNameHeightEm = 0.7710f,
+        monthTitleScale = 1.049087f,
+        weekdayInitialHeightEm = 0.6710f,
+        wordsHeightEm = 1.0210f,
+        lineHeightFactor = 1.40f,
+    )
+    private val DANCING_METRICS = metrics(
+        sizeScale = 1.217344f,
+        digitHeightEm = 0.8070f,
+        monthNameHeightEm = 0.8070f,
+        monthTitleScale = 18.0f / (20.6f * 0.8070f),
+        weekdayInitialHeightEm = 0.8070f,
+        wordsHeightEm = 0.8770f,
+        lineHeightFactor = 1.45f,
+    )
+    private val CAVEAT_METRICS = metrics(
+        sizeScale = 1.180451f,
+        digitHeightEm = 0.6090f,
+        monthNameHeightEm = 0.8030f,
+        monthTitleScale = 18.5f / (20.6f * 0.8030f),
+        weekdayInitialHeightEm = 0.7480f,
+        wordsHeightEm = 0.7620f,
+        lineHeightFactor = 1.33f,
+    )
+    private val REENIE_METRICS = metrics(
+        sizeScale = 1.17f,
+        digitHeightEm = 0.5180f,
+        monthNameHeightEm = 0.8020f,
+        monthTitleScale = 0.985286f,
+        weekdayInitialHeightEm = 0.7690f,
+        wordsHeightEm = 0.7660f,
+        lineHeightFactor = 1.19f,
+    )
 
     fun metrics(style: LetteringStyle): LetteringMetrics = when (style) {
         LetteringStyle.PRINT -> PRINT_METRICS
@@ -65,6 +124,68 @@ object LetteringPolicy {
         LetteringStyle.DANCING -> DANCING_METRICS
         LetteringStyle.CAVEAT -> CAVEAT_METRICS
         LetteringStyle.REENIE -> REENIE_METRICS
+    }
+
+    fun scale(style: LetteringStyle, role: LetteringRole): Float {
+        val metrics = metrics(style)
+        return when (role) {
+            LetteringRole.WORD -> metrics.sizeScale
+            LetteringRole.DIGIT -> metrics.digitScale
+            LetteringRole.MONTH_TITLE -> metrics.monthTitleScale
+            LetteringRole.WEEKDAY -> metrics.weekdayScale
+        }
+    }
+
+    fun digitInkHeightDp(style: LetteringStyle, baseSizeSp: Float): Float =
+        baseSizeSp * metrics(style).digitScale * metrics(style).digitHeightEm
+
+    fun monthNameInkHeightDp(style: LetteringStyle, baseSizeSp: Float): Float =
+        baseSizeSp * metrics(style).monthTitleScale * metrics(style).monthNameHeightEm
+
+    fun weekdayInitialInkHeightDp(style: LetteringStyle, baseSizeSp: Float): Float =
+        baseSizeSp * metrics(style).weekdayScale * metrics(style).weekdayInitialHeightEm
+
+    fun wordsInkHeightDp(style: LetteringStyle, baseSizeSp: Float): Float =
+        baseSizeSp * metrics(style).sizeScale * metrics(style).wordsHeightEm
+
+    fun secondaryInkAlpha(style: LetteringStyle, standardAlpha: Float): Float =
+        if (style == LetteringStyle.REENIE) {
+            maxOf(standardAlpha, REENIE_SECONDARY_INK_ALPHA)
+        } else {
+            standardAlpha
+        }
+
+    fun dayNumberFitFactor(
+        cellWidthPx: Float,
+        maxAdvancePx: Float,
+        maxInkSpanPx: Float,
+        strokePx: Float,
+        neighborClearancePx: Float,
+    ): Float {
+        if (cellWidthPx <= 0f || maxAdvancePx <= 0f || maxInkSpanPx <= 0f) return 1f
+        val reserve = strokePx + 2f * neighborClearancePx
+        val spanLimit = (cellWidthPx - reserve).coerceAtLeast(1f)
+        return minOf(
+            1f,
+            cellWidthPx / maxAdvancePx,
+            spanLimit / maxInkSpanPx,
+        ).coerceIn(0.05f, 1f)
+    }
+
+    /**
+     * Stroke-centreline radius for the handmade circle: starts at ink half-size plus the
+     * desired gap plus half stroke, shrinks symmetrically toward the ink if space is tight,
+     * and never goes inside the ink/stroke boundary.
+     */
+    fun penCircleRadius(
+        inkHalfPx: Float,
+        desiredGapPx: Float,
+        availableStrokeCenterMaxPx: Float,
+        strokeHalfPx: Float,
+    ): Float {
+        val minRadius = inkHalfPx + strokeHalfPx
+        val desired = inkHalfPx + desiredGapPx + strokeHalfPx
+        return minOf(desired, availableStrokeCenterMaxPx).coerceAtLeast(minRadius)
     }
 
     fun usesHandwrittenHeader(style: LetteringStyle): Boolean = style != LetteringStyle.PRINT
@@ -137,7 +258,11 @@ object LetteringPolicy {
     }
 
     fun resolve(chosen: LetteringStyle, locale: Locale): LetteringStyle =
-        resolve(chosen, requiredLocaleText(locale))
+        if (chosen == LetteringStyle.PRINT) {
+            LetteringStyle.PRINT
+        } else {
+            resolve(chosen, requiredLocaleText(locale))
+        }
 
     private fun inRanges(ranges: IntArray, codePoint: Int): Boolean {
         var low = 0

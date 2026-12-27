@@ -1,19 +1,25 @@
 package app.paper.launcher.ui
 
+import android.content.Context
+import android.graphics.Typeface
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
 import app.paper.launcher.R
 import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.StyleSetting
+import java.util.concurrent.ConcurrentHashMap
 
 data class PaperLook(
     val background: Color,
@@ -135,17 +141,35 @@ object PaperFonts {
     )
 
     private val PatrickHand: FontFamily by lazy {
-        FontFamily(Font(R.font.patrick_hand_regular))
+        FontFamily(Font(R.font.patrick_hand_regular, FontWeight(400), FontStyle.Normal, FontLoadingStrategy.Blocking))
     }
     private val DancingScript: FontFamily by lazy {
-        FontFamily(Font(R.font.dancing_script_wght))
+        FontFamily(Font(R.font.dancing_script_wght, FontWeight(400), FontStyle.Normal, FontLoadingStrategy.Blocking))
     }
     private val Caveat: FontFamily by lazy {
-        FontFamily(Font(R.font.caveat_wght))
+        FontFamily(Font(R.font.caveat_wght, FontWeight(400), FontStyle.Normal, FontLoadingStrategy.Blocking))
     }
     private val ReenieBeanie: FontFamily by lazy {
-        FontFamily(Font(R.font.reenie_beanie))
+        FontFamily(Font(R.font.reenie_beanie, FontWeight(400), FontStyle.Normal, FontLoadingStrategy.Blocking))
     }
+
+    fun resourceId(style: LetteringStyle): Int? = when (style) {
+        LetteringStyle.PRINT -> null
+        LetteringStyle.PATRICK -> R.font.patrick_hand_regular
+        LetteringStyle.DANCING -> R.font.dancing_script_wght
+        LetteringStyle.CAVEAT -> R.font.caveat_wght
+        LetteringStyle.REENIE -> R.font.reenie_beanie
+    }
+
+    fun typeface(context: Context, style: LetteringStyle): Typeface? {
+        val id = resourceId(style) ?: return null
+        typefaces[style]?.let { return it }
+        val loaded = runCatching { ResourcesCompat.getFont(context, id) }.getOrNull() ?: return null
+        typefaces[style] = loaded
+        return loaded
+    }
+
+    private val typefaces = ConcurrentHashMap<LetteringStyle, Typeface>()
 
     fun lettering(style: LetteringStyle): FontFamily = when (style) {
         LetteringStyle.PRINT -> Inter
@@ -223,15 +247,17 @@ object PaperType {
         size: Float,
         alpha: Float = 1f,
         weight: Int = 400,
+        role: LetteringRole = LetteringRole.WORD,
+        lineHeightSp: Float? = null,
         textAlign: TextAlign = TextAlign.Start,
     ): TextStyle {
         val metrics = LetteringPolicy.metrics(style)
-        val scaledSize = size * metrics.sizeScale
+        val scaledSize = size * LetteringPolicy.scale(style, role)
         return TextStyle(
             fontFamily = PaperFonts.lettering(style),
             fontWeight = FontWeight(weight),
             fontSize = scaledSize.sp,
-            lineHeight = (scaledSize * metrics.lineHeightFactor).sp,
+            lineHeight = (lineHeightSp ?: (scaledSize * metrics.lineHeightFactor)).sp,
             lineHeightStyle = dateLineHeightStyle,
             color = look.ink.copy(alpha = alpha),
             textAlign = textAlign,

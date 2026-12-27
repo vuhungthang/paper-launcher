@@ -18,6 +18,15 @@ object HeaderMetrics {
     const val TODAY_MARK_GAP_DP = 2f
     const val TODAY_MARK_HEIGHT_DP = 1.2f
     const val TODAY_MARK_WIDTH_FRACTION = 0.32f
+    const val TODAY_PEN_STROKE_DP = 1.0f
+    const val TODAY_PEN_SIDE_GAP_DP = 3.5f
+    const val TODAY_PEN_VERTICAL_GAP_DP = 2.75f
+    const val TODAY_PEN_NEIGHBOR_CLEARANCE_DP = 0.75f
+    const val TODAY_PEN_OUTER_MARGIN_DP = 24f
+    const val HANDWRITTEN_FULL_DATE_LINE_HEIGHT_SP = 46f
+    const val HANDWRITTEN_FULL_DATE_COMPACT_LINE_HEIGHT_SP = 38f
+    const val HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP = 20.3f
+    const val HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP = 18.8f
     const val FAVORITES_EPSILON_DP = 0.001f
 }
 

@@ -130,19 +130,120 @@ class LetteringPolicyTest {
     }
 
     @Test
-    fun letteringMetricsNormalizeHandwritingSizeToPrintWithSafeLineBoxes() {
+    fun letteringMetricsHitMeasuredGlyphHeightTargets() {
         assertEquals(1f, LetteringPolicy.metrics(LetteringStyle.PRINT).sizeScale, 0.0001f)
-        val expectedScales = mapOf(
-            LetteringStyle.PATRICK to 1.049f,
-            LetteringStyle.DANCING to 1.217f,
-            LetteringStyle.CAVEAT to 1.180f,
-            LetteringStyle.REENIE to 0.985f,
+        val expectedMonthNames = mapOf(
+            LetteringStyle.PATRICK to 16.66f,
+            LetteringStyle.DANCING to 18.0f,
+            LetteringStyle.CAVEAT to 18.5f,
+            LetteringStyle.REENIE to 16.28f,
         )
-        for ((style, expected) in expectedScales) {
+        for (style in handwriting) {
             val metrics = LetteringPolicy.metrics(style)
-            assertEquals("$style scale", expected, metrics.sizeScale, 0.002f)
+            val digital = LetteringPolicy.digitInkHeightDp(style, 35.1f)
+            val weekDay = LetteringPolicy.digitInkHeightDp(style, 16.0f)
+            val monthDay = LetteringPolicy.digitInkHeightDp(style, 13.5f)
+            val monthName = LetteringPolicy.monthNameInkHeightDp(style, 20.6f)
+            val monthInitial = LetteringPolicy.weekdayInitialInkHeightDp(style, 10.5f)
+            val weekInitial = LetteringPolicy.weekdayInitialInkHeightDp(style, 11.4f)
+            assertTrue("$style digital height $digital", digital in 24f..26f)
+            assertTrue("$style week day height $weekDay", weekDay in 11f..12f)
+            assertTrue("$style month day height $monthDay", monthDay in 9f..10f)
+            assertTrue("$style month name height $monthName", monthName in 16f..19f)
+            assertTrue("$style month initial height $monthInitial", monthInitial in 7.5f..8.5f)
+            assertTrue("$style week initial height $weekInitial", weekInitial in 7.5f..8.5f)
+            assertEquals(expectedMonthNames.getValue(style), monthName, 0.25f)
+            assertEquals(25.7985f, digital, 0.05f)
+            assertEquals(11.76f, weekDay, 0.05f)
+            assertEquals(9.9225f, monthDay, 0.05f)
+            assertEquals(7.644f, monthInitial, 0.05f)
+            assertEquals(8.299f, weekInitial, 0.05f)
             assertTrue("$style line box should fit glyphs", metrics.lineHeightFactor >= 1.19f)
         }
+        // Dancing and Reenie digits are scaled from their measured digit heights.
+        assertTrue(LetteringPolicy.metrics(LetteringStyle.DANCING).digitScale < 1f)
+        assertTrue(LetteringPolicy.metrics(LetteringStyle.REENIE).digitScale > 1.4f)
+        // Reenie's word scale is raised for Words clock/date words while its month title stays right.
+        assertEquals(1.17f, LetteringPolicy.metrics(LetteringStyle.REENIE).sizeScale, 0.0001f)
+        assertEquals(
+            16.28f,
+            LetteringPolicy.monthNameInkHeightDp(LetteringStyle.REENIE, 20.6f),
+            0.2f,
+        )
+        assertTrue(LetteringPolicy.wordsInkHeightDp(LetteringStyle.REENIE, 29f) >= 25f)
+        assertEquals(
+            LetteringPolicy.REENIE_SECONDARY_INK_ALPHA,
+            LetteringPolicy.secondaryInkAlpha(LetteringStyle.REENIE, 0.72f),
+            0.0001f,
+        )
+        assertEquals(
+            0.72f,
+            LetteringPolicy.secondaryInkAlpha(LetteringStyle.PATRICK, 0.72f),
+            0.0001f,
+        )
+    }
+
+    @Test
+    fun dayNumberFitFactorShrinksAllNumbersForCellAndCircleClearance() {
+        val advanceLimited = LetteringPolicy.dayNumberFitFactor(
+            cellWidthPx = 32f,
+            maxAdvancePx = 40f,
+            maxInkSpanPx = 36f,
+            strokePx = 1f,
+            neighborClearancePx = 0.75f,
+        )
+        assertEquals(0.8f, advanceLimited, 0.0001f)
+        val spanLimited = LetteringPolicy.dayNumberFitFactor(
+            cellWidthPx = 30f,
+            maxAdvancePx = 25f,
+            maxInkSpanPx = 34f,
+            strokePx = 1f,
+            neighborClearancePx = 0.75f,
+        )
+        assertEquals(27.5f / 34f, spanLimited, 0.0001f)
+        assertEquals(
+            1f,
+            LetteringPolicy.dayNumberFitFactor(
+                cellWidthPx = 100f,
+                maxAdvancePx = 40f,
+                maxInkSpanPx = 50f,
+                strokePx = 1f,
+                neighborClearancePx = 0.75f,
+            ),
+            0.0001f,
+        )
+        // Circle radius uses the requested gap when roomy, shrinks it symmetrically when
+        // tight, and never goes inside the ink + half-stroke boundary.
+        assertEquals(
+            10f,
+            LetteringPolicy.penCircleRadius(
+                inkHalfPx = 6f,
+                desiredGapPx = 3.5f,
+                availableStrokeCenterMaxPx = 20f,
+                strokeHalfPx = 0.5f,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            8f,
+            LetteringPolicy.penCircleRadius(
+                inkHalfPx = 6f,
+                desiredGapPx = 3.5f,
+                availableStrokeCenterMaxPx = 8f,
+                strokeHalfPx = 0.5f,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            6.5f,
+            LetteringPolicy.penCircleRadius(
+                inkHalfPx = 6f,
+                desiredGapPx = 3.5f,
+                availableStrokeCenterMaxPx = 4f,
+                strokeHalfPx = 0.5f,
+            ),
+            0.0001f,
+        )
     }
 
     @Test

@@ -269,14 +269,27 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    or digit in the locale's weekday/month names or digits, the whole header uses Patrick
    Hand when it covers them, otherwise Print (for example Vietnamese weekdays fall from
    Caveat/Reenie to Patrick, while Arabic text/Arabic-Indic digits fall to Print); never
-   mixes fonts in one header. Handwriting sizes use per-font scale/line-height metrics
-   matched to Print's x-height/cap-height, measured reserves and existing shrink/fallback
-   order. Week/Month today uses a fixed uneven pen-circle path instead of the underline;
-   Analog uses fixed uneven pen strokes for face, 12 ticks and hands. Shapes are
-   deterministic, one ink colour from the look, with no extra texture/animation. Lettering
-   is stored under `lettering` with unknown/corrupt values falling back to Print; the
-   chosen font is resolved lazily at start and the other handwritten fonts preload only
-   when Options opens. Today is marked by weight 600 plus a small accent underline
+   mixes fonts in one header. Sizes come from real glyph ink bounds per role: digits scale to
+   a 0.735em ink height (Digital clock 25.8 dp, Week day numbers 11.76 dp, Month day
+   numbers 9.92 dp at normal size); month names target 16.66 (Patrick), 18.0 (Dancing),
+   18.5 (Caveat), 16.28 dp (Reenie); weekday initials target 7.64/8.30 dp at the Month/Week
+   label sizes; Reenie's word scale is raised for Words clock/date words (Words sample
+   25.99 dp) while its month title stays unchanged, and Reenie secondary calendar ink uses
+   alpha 0.86 instead of 0.72. Day numbers stay on one line, fit the cell, and all shrink
+   together via a measured fit factor with clearance for the pen circle and neighbours.
+   Week/Month today uses a fixed irregular pen-circle path sized from the day's measured ink
+   bounds with 3.5 dp side / 2.75 dp vertical gaps and 1.0 dp stroke, centred on the ink and
+   shrinking the gaps symmetrically (never crossing the digits) when space is tight; Print
+   keeps its underline. Handwritten Full date line boxes give 46 dp baseline spacing (38 dp
+   compact); Month day rows give 29.5 dp (28 dp compact). Analog uses fixed 1.0 dp uneven
+   pen strokes for face, 12 ticks and hands; handwritten squiggle is 1.1 dp at 0.75 alpha.
+   Shapes are deterministic, one ink colour from the look, with no extra texture/animation.
+   Lettering is stored under `lettering` with unknown/corrupt values falling back to Print;
+   all handwritten Font definitions explicitly use `FontLoadingStrategy.Blocking`
+   (confirmed the default), only the chosen font loads at start, and the others preload
+   when Options opens so labels never substitute/jump. Options Lettering labels use 14 dp
+   gaps and wrap as 3 + 2 (Reenie grouped with Caveat) when all five do not fit one line;
+   touch targets remain 48 dp. Today is marked by weight 600 plus a small accent underline
    (Print), never colour alone. Words is
    English-only (`locale.language == "en"`); other locales fall back to Digital. Exact
    Words rule: `00:00` = "midnight", `12:00` = "noon"; at minute 0 = "<hour> o'clock";
@@ -414,7 +427,12 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    with the date description and "Back to favorites" action label; the home header keeps
    "Open all apps". `HeaderTapGuard` ignores recognized header taps for 350 ms after a
    header navigation so rapid repeated taps cannot bounce between screens or reopen
-   all-apps by accident (other paths such as Back/swipe keep their behaviour); scrolling,
+   all-apps by accident; touch taps are timed by the pointer-down `uptimeMillis` (captured
+   by a shared header pointer handler that consumes the down before clickable), so a slow
+   transition callback cannot make a quick second tap look old, while TalkBack/keyboard
+   taps keep using current `SystemClock.uptimeMillis()` and are never blocked longer than
+   before (other paths such as Back/swipe keep their behaviour, and `beginAlphabet` clears
+   the timestamp when it changes screen); scrolling,
    scrubbing and swipes starting on the header are unchanged. Callbacks/receivers/observers
    are registered once in the retained ViewModel and unregistered in `onCleared`; there are
    no extra threads, so recreation does not leak or double-register them. Refresh requests
@@ -688,7 +706,9 @@ python3 -m fontTools.varLib.instancer 'Newsreader-Italic[opsz,wght].ttf' wght=40
 ```
 
 Both families are SIL Open Font License 1.1. The OFL texts (unchanged) are bundled in the
-APK:
+APK; all handwriting Font definitions set `FontLoadingStrategy.Blocking` explicitly
+(confirmed to be Compose 1.8.2's default) so the selected face is ready before header
+measurement and Options previews never substitute.
 
 | Bundled license | Source URL | SHA-256 |
 |---|---|---|
@@ -842,9 +862,12 @@ app/src/main/java/app/paper/launcher/
                                     candidates/selection, measured height composition,
                                     TimeScheduling minute-boundary delay + wake margin +
                                     active gate
-    HeaderTapGuard.kt               350 ms repeated header-tap navigation guard
-    OverlayInsets.kt                keyboard-aware overlay bottom inset choice
-    Contrast.kt                     WCAG contrast helpers
+    HeaderTapGuard.kt               350 ms repeated header-tap navigation guard (down-time
+                                    based for touch, callback-time for non-touch)
+    LetteringPolicy.kt              LetteringStyle stored values, real TTF cmap ranges
+                                    (letter/digit), locale text fallback to Patrick/Print,
+                                    measured per-role word/digit/month/weekday scales,
+                                    Reenie alpha, day-number fit factor, default check
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
                                     suspension checks, launch/app info, user id→serial,
@@ -880,8 +903,11 @@ app/src/main/java/app/paper/launcher/
     HomeHeader.kt                   TextMeasurer header selection, digital/words/analog
                                     clock (handmade pen face/ticks/hands for handwriting),
                                     fixed Words/Digital reserved heights, empty-hint height,
-                                    full/short/week/month calendar with lettering styles,
+                                    full/short/week/month calendar with role-based lettering
+                                    styles, fitted one-line day numbers, ink-bounds
                                     pen-circle today mark, single semantics
+    LetteringInk.kt                 Paint/Typeface ink-bounds helper for circle/optical
+                                    left margin and day-number fitting
     AllAppsScreen.kt                compact date header (tap = Back to favorites via goHome),
                                     search, grouped LazyColumn, scroll-to-letter, clears
                                     search focus when opening an app menu from a row
@@ -896,12 +922,12 @@ app/src/main/java/app/paper/launcher/
                                     ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 224 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 227 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (224 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (227 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
@@ -931,13 +957,17 @@ variant, JUnit 4):
   first fitting candidate / smallest fallback, measured height composition constants,
   minute tick active only when resumed + home visible + clock shown, next-minute delay
   landing on the minute boundary (rounding up, wake margin).
-- `HeaderTapGuardTest` (2): first/after-guard taps allowed, guard at least the 160 ms
-  transition, fast repeated taps blocked in either direction, conservative negative delta.
-- `LetteringPolicyTest` (5): English weekday/month/clock text covered by all four
+- `HeaderTapGuardTest` (4): first/after-guard taps allowed, guard at least the 160 ms
+  transition, fast repeated taps blocked in either direction, conservative negative delta,
+  late-delivered second tap judged by touch-down time, and non-touch taps using callback
+  time without waiting longer than before.
+- `LetteringPolicyTest` (6): English weekday/month/clock text covered by all four
   handwriting fonts, Vietnamese weekday+month text falls back from Caveat/Reenie to
   Patrick Hand while Patrick/Dancing cover all 146 Vietnamese letters and month-only text
-  is covered, Arabic text/digits fall back to Print for every font, per-font size scales
-  target Print with safe line boxes, and the default header predicate requires Print.
+  is covered, Arabic text/digits fall back to Print for every font, measured role heights
+  (clock 25.8 / week-day 11.76 / month-day 9.92 / month-name 16.28–18.5 / weekday initials
+  7.64–8.30 dp) including Reenie alpha/word scale, day-number fit factor, and the default
+  header predicate requiring Print.
 - `AllAppsAndPickerSyncTest` (4): picker filters precomputed keys for current query only,
   all-apps grouping always matches current query with no stale sections, live valid letter
   selection is not overwritten by a load, computed grouping reused only while its query
@@ -1174,11 +1204,15 @@ the Pixel 7 in the later device step:
   non-system resolver falls through to the quiet "Couldn't open settings" message.
 - Handwriting rendering on device (no screenshot renderer exists in this project without an
   emulator, so sample pictures are left to the emulator worker): Print pixel identity;
-  every clock/calendar combination in all four looks with all four fonts; handwritten
-  Week/Month today pen circle fit in LTR/RTL and 200% text; handwritten Analog face/ticks/
-  hands accuracy and no clipping; Vietnamese Caveat/Reenie fallback to Patrick Hand and
-  Arabic fallback to Print; Options LETTERING labels preview and fit; only the chosen
-  font loads at startup and Options opens without a visible font-load stall.
+  every clock/calendar combination in all four looks with all four fonts; measured target
+  ink heights, 3+2/14 dp Lettering row, 46 dp Full-date and 29.5 dp month-row baselines;
+  ink-bounds pen circle (single digits, 11, 27, 28 at 100% and 200%, 320 dp, RTL) with
+  tightened symmetric gaps where fitting wins; handwritten Analog face/ticks/hands and
+  rim; Vietnamese Caveat/Reenie fallback to Patrick Hand and Arabic fallback to Print;
+  only the chosen font loads at startup (Blocking, small local TTF) and Options opens
+  without a visible font-load stall. Print's two-digit day numbers also exceed the cell at
+  320 dp/200% (week ~40.4 dp advance, month ~34.1 dp in 31.9 dp cells) and were left
+  unchanged as requested.
 
 ## Optional ideas (not built in v1)
 
