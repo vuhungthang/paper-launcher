@@ -4,7 +4,7 @@ A calm, original Android home screen for daily use on a Pixel 7. Personal use, o
 
 ## Platform
 - Kotlin, Jetpack Compose, one `:app` module. minSdk 31, compileSdk and targetSdk 36, JVM 17.
-- Known working versions on this machine: Gradle 8.11.1 (wrapper), AGP 8.10.1, Kotlin 2.1.20 with the Compose plugin, Compose BOM 2025.05.01, activity-compose 1.10.1.
+- Known working versions: Gradle 8.11.1 (wrapper), AGP 8.10.1, Kotlin 2.1.20 with the Compose plugin, Compose BOM 2025.05.01, activity-compose 1.10.1.
 - Application id `app.paper.launcher`, label "Paper". Few dependencies. No INTERNET permission, analytics or network use.
 - Only normal permissions, and only when a listed feature needs them. No QUERY_ALL_PACKAGES, notification access, storage or accessibility service.
 

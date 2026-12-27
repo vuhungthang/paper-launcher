@@ -35,7 +35,7 @@ license texts.
 | Newsreader | Date ("Saturday" / italic "December 26") | `Newsreader-normal-400.woff2`, `Newsreader-italic-400.woff2` |
 | Inter | App names, status bar | `Inter-normal-400.woff2` (variable, declared 100–900) |
 
-(`fonts/` also contains the other families bundled during exploration —
+(`fonts/` also contains the other families bundled in that folder —
 Geist Mono, Manrope, Instrument Sans — with their OFL texts; Quiet does
 not use them.)
 
@@ -63,7 +63,7 @@ Canvas 540×1200 CSS px. dp = CSS px × 412/540.
 | Date block top (Quiet) | 168 | 128.2 | all-apps state: 132 (100.7 dp) |
 | Date font | 46 | 35.1 | Newsreader, line-height 1.14 |
 | Date weight | — | — | light/B/W-white 450; dark/B/W-black 400 |
-| Handwritten mark | 56×22, margin-top 26 | 42.7×16.8, 19.8 | under the date; placeholder stroke, replace with user's own mark |
+| Handwritten mark | 56×22, margin-top 26 | 42.7×16.8, 19.8 | under the date; placeholder stroke |
 | App list top (Quiet) | 736 | 561.6 | thumb-reachable lower zone |
 | App row height (Quiet) | **66** | **50.3 (≥48 dp touch target)** | no dividers in p1 |
 | App name font | 27 | 20.6 | Inter, weight light/B/W-white 500; dark 450; B/W-black 400 |
