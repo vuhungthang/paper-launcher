@@ -31,7 +31,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +41,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -137,17 +135,6 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         vm.onRoleRequestFinished(result.resultCode)
-    }
-    val fontResolver = LocalFontFamilyResolver.current
-    LaunchedEffect(fontResolver) {
-        LetteringStyle.entries
-            .filter { LetteringPolicy.usesHandwrittenHeader(it) }
-            .forEach { style ->
-                try {
-                    fontResolver.preload(PaperFonts.lettering(style))
-                } catch (_: Throwable) {
-                }
-            }
     }
     Column(
         modifier = Modifier
@@ -623,7 +610,11 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                 if (filtered.isEmpty()) {
                     item {
                         BasicText(
-                            text = if (!vm.pickerHasCandidates) "No more apps to add" else "No apps found",
+                            text = when {
+                                !vm.appsLoaded -> "Loading apps…"
+                                !vm.pickerHasCandidates -> "No more apps to add"
+                                else -> "No apps found"
+                            },
                             style = PaperType.secondary(look, 16f),
                             modifier = Modifier.padding(
                                 start = 36.6.dp + insets.start,

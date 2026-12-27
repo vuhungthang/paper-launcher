@@ -300,9 +300,29 @@ class AppLoadRetryPolicyTest {
         assertTrue(queue.hasPending())
         val retryTicket = queue.begin()
         assertEquals(ticket, retryTicket)
+        assertFalse(queue.hasRequestsAfter(ticket))
         assertFalse(queue.complete(retryTicket!!))
         assertFalse(queue.hasPending())
         assertFalse(queue.inFlight)
+        queue.request()
+        assertTrue(queue.hasRequestsAfter(ticket))
+        assertTrue(queue.hasPending())
+        val waitingTicket = queue.begin()
+        assertEquals(2L, waitingTicket)
+        assertFalse(queue.complete(waitingTicket!!))
+        assertFalse(queue.hasPending())
+        assertFalse(queue.inFlight)
+    }
+
+    @Test
+    fun slowRetryOnlyWhileUnloadedResumedAndAtMostTwelveTimes() {
+        assertEquals(5_000L, AppLoadRetryPolicy.SLOW_RETRY_DELAY_MS)
+        assertEquals(12, AppLoadRetryPolicy.MAX_SLOW_RETRIES)
+        assertTrue(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 0))
+        assertTrue(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 11))
+        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 12))
+        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(false, false, 0))
+        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, true, 0))
     }
 }
 

@@ -934,14 +934,12 @@ internal fun rememberHomeHeaderState(
         bottomInsetDp = bottomInsetDp,
         emptyHintHeightDp = if (visibleFavorites == 0) emptyHintHeightDp else 0f,
     )
-    val minimumFavoritesHeightDp = if (visibleFavorites > 0) {
-        HomeCompactLayout.minimumFavoritesHeightDp(
-            compact = compact,
-            bottomInsetDp = bottomInsetDp,
-        )
-    } else {
-        0f
-    }
+    val minimumFavoritesHeightDp = HomeCompactLayout.headerSelectionMinimumFavoritesHeightDp(
+        visibleCount = visibleFavorites,
+        compact = compact,
+        bottomInsetDp = bottomInsetDp,
+        emptyHintHeightDp = emptyHintHeightDp,
+    )
     val choice = HeaderLayoutPolicy.selectHeader(
         candidates = preferredCandidates,
         headerHeightsDp = headerHeightsDp,

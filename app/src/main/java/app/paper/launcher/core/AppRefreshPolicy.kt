@@ -69,6 +69,8 @@ class RefreshQueue {
 
     fun hasPending(): Boolean = requests > completed
 
+    fun hasRequestsAfter(ticket: Long): Boolean = requests > ticket
+
     fun begin(): Long? {
         if (inFlight) return null
         inFlight = true
@@ -93,12 +95,20 @@ class RefreshQueue {
 object AppLoadRetryPolicy {
     const val MAX_ATTEMPTS = 3
     const val RETRY_DELAY_MS = 250L
+    const val SLOW_RETRY_DELAY_MS = 5_000L
+    const val MAX_SLOW_RETRIES = 12
 
     fun retryDelayMs(failedAttempts: Int): Long =
         RETRY_DELAY_MS * failedAttempts.coerceAtLeast(1)
 
     fun shouldRetryAfterFailure(failedAttempts: Int, activityResumed: Boolean): Boolean =
         activityResumed && failedAttempts in 1 until MAX_ATTEMPTS
+
+    fun shouldSlowRetryWhileUnloaded(
+        activityResumed: Boolean,
+        appsLoaded: Boolean,
+        slowRetries: Int,
+    ): Boolean = activityResumed && !appsLoaded && slowRetries in 0 until MAX_SLOW_RETRIES
 }
 
 object AppFreshnessPolicy {

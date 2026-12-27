@@ -228,4 +228,48 @@ class HomeCompactHeaderHeightTest {
             0.001f,
         )
     }
+
+    @Test
+    fun headerSelectionMinimumUsesEmptyHintHeightWhenNoFavorites() {
+        assertEquals(
+            8f + 20f + 24f,
+            HomeCompactLayout.headerSelectionMinimumFavoritesHeightDp(
+                visibleCount = 0,
+                compact = true,
+                bottomInsetDp = 24f,
+                emptyHintHeightDp = 20f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            12f + 20f + 28f + 24f,
+            HomeCompactLayout.headerSelectionMinimumFavoritesHeightDp(
+                visibleCount = 0,
+                compact = false,
+                bottomInsetDp = 24f,
+                emptyHintHeightDp = 20f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0f,
+            HomeCompactLayout.headerSelectionMinimumFavoritesHeightDp(
+                visibleCount = 0,
+                compact = true,
+                bottomInsetDp = 24f,
+                emptyHintHeightDp = 0f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            8f + 48f + 24f,
+            HomeCompactLayout.headerSelectionMinimumFavoritesHeightDp(
+                visibleCount = 3,
+                compact = true,
+                bottomInsetDp = 24f,
+                emptyHintHeightDp = 20f,
+            ),
+            0.001f,
+        )
+    }
 }

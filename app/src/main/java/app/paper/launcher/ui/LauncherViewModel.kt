@@ -54,6 +54,7 @@ import app.paper.launcher.core.HeaderTapGuard
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.OrderedQueryGate
+import app.paper.launcher.core.PendingRoleRequestResult
 import app.paper.launcher.core.PreferenceWriteBuffer
 import app.paper.launcher.core.PreferenceWriteRetry
 import app.paper.launcher.core.RefreshObservation
@@ -191,6 +192,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var resumeCheckJob: Job? = null
     private var roleRefreshJob: Job? = null
     private val roleQueryGate = OrderedQueryGate()
+    private val pendingRoleRequestResult = PendingRoleRequestResult()
     private val settingsBuffer = PreferenceWriteBuffer()
     private var settingsWriteJob: Job? = null
     private var styleChosen = false
@@ -436,6 +438,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshAppsOnResume()
         refreshMotionScale()
         reloadFavoritesIfNeeded()
+        startSettingsWriterIfNeeded()
     }
 
     fun onActivityPaused() {
@@ -447,17 +450,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun refreshRoleState() {
-        queryDefaultLauncherState { }
+        queryDefaultLauncherState()
     }
 
-    private fun queryDefaultLauncherState(onApplied: (DefaultLauncherState) -> Unit) {
+    private fun queryDefaultLauncherState() {
         val ticket = roleQueryGate.issue()
         roleRefreshJob?.cancel()
         roleRefreshJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repo.queryDefaultLauncherState() }
             if (!roleQueryGate.accept(ticket)) return@launch
             applyDefaultLauncherState(result)
-            onApplied(result)
+            handlePendingRoleRequestResult()
         }
     }
 
@@ -471,6 +474,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     roleHeld = result == DefaultLauncherState.DEFAULT,
                 ),
             )
+        }
+    }
+
+    private fun handlePendingRoleRequestResult() {
+        val resultCode = pendingRoleRequestResult.take() ?: return
+        val stateAfterQuery = defaultLauncherState
+        val roleHeld = stateAfterQuery == DefaultLauncherState.DEFAULT
+        val outcome = DefaultLauncherPolicy.classifyRequestResult(resultCode, roleHeld)
+        applyChooseHomeSettingsHint(
+            DefaultLauncherPolicy.chooseHintAfterRoleResult(
+                current = showChooseHomeSettings,
+                roleHeld = roleHeld,
+                outcome = outcome,
+            ),
+        )
+        if (DefaultLauncherPolicy.needsSettingsFallback(outcome)) {
+            openDefaultLauncherFallback()
         }
     }
 
@@ -638,13 +658,42 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                 activityResumed = activityResumed,
                             )
                         ) {
-                            refreshQueue.release(ticket)
-                            return@launch
-                        }
-                        delay(AppLoadRetryPolicy.retryDelayMs(failedAttempts))
-                        if (!activityResumed) {
-                            refreshQueue.release(ticket)
-                            return@launch
+                            var slowRetries = 0
+                            while (AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(
+                                    activityResumed = activityResumed,
+                                    appsLoaded = appsLoaded,
+                                    slowRetries = slowRetries,
+                                )
+                            ) {
+                                delay(AppLoadRetryPolicy.SLOW_RETRY_DELAY_MS)
+                                if (!activityResumed) break
+                                slowRetries++
+                                val slowOk = try {
+                                    loadAndApply()
+                                } catch (t: Throwable) {
+                                    if (t is CancellationException) {
+                                        refreshQueue.release(ticket)
+                                        throw t
+                                    }
+                                    false
+                                }
+                                if (slowOk) {
+                                    succeeded = true
+                                    break
+                                }
+                            }
+                            if (!succeeded) {
+                                val waiting = refreshQueue.hasRequestsAfter(ticket)
+                                refreshQueue.release(ticket)
+                                if (waiting && activityResumed) continue
+                                return@launch
+                            }
+                        } else {
+                            delay(AppLoadRetryPolicy.retryDelayMs(failedAttempts))
+                            if (!activityResumed) {
+                                refreshQueue.release(ticket)
+                                return@launch
+                            }
                         }
                     }
                 }
@@ -862,29 +911,79 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun persistSetting(key: String, value: Any) {
         settingsBuffer.put(key, value)
+        startSettingsWriterIfNeeded()
+    }
+
+    private fun startSettingsWriterIfNeeded() {
+        if (!settingsBuffer.hasPending()) return
         if (settingsWriteJob?.isActive == true) return
         settingsWriteJob = viewModelScope.launch {
-            while (settingsBuffer.hasPending()) {
-                val batch = settingsBuffer.takeBatch()
-                val saved = withContext(Dispatchers.IO) {
-                    PreferenceWriteRetry.write {
-                        val editor = preferences().edit()
-                        var valid = true
-                        for ((writeKey, stored) in batch) {
-                            when (stored) {
-                                is String -> editor.putString(writeKey, stored)
-                                is Boolean -> editor.putBoolean(writeKey, stored)
-                                else -> valid = false
-                            }
-                        }
-                        valid && editor.commit()
-                    }
-                }
-                if (!saved) {
-                    settingsBuffer.restoreAfterFailure(batch)
-                    break
+            drainSettingsWrites()
+        }
+    }
+
+    private suspend fun writeSettingsBatch(
+        batch: Map<String, Any>,
+        allowRetries: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val attempt = {
+            val editor = preferences().edit()
+            var valid = true
+            for ((writeKey, stored) in batch) {
+                when (stored) {
+                    is String -> editor.putString(writeKey, stored)
+                    is Boolean -> editor.putBoolean(writeKey, stored)
+                    else -> valid = false
                 }
             }
+            valid && editor.commit()
+        }
+        if (allowRetries) {
+            PreferenceWriteRetry.write(attempt = attempt)
+        } else {
+            runCatching(attempt).getOrDefault(false)
+        }
+    }
+
+    private suspend fun drainSettingsWrites() {
+        while (settingsBuffer.hasPending()) {
+            val batch = settingsBuffer.takeBatch()
+            if (batch.isEmpty()) continue
+            val saved = try {
+                writeSettingsBatch(batch, allowRetries = true)
+            } catch (t: Throwable) {
+                if (t is CancellationException) {
+                    settingsBuffer.restoreAfterFailure(batch)
+                    throw t
+                }
+                false
+            }
+            if (saved) continue
+            val waiting = settingsBuffer.takeBatch()
+            if (waiting.isEmpty()) {
+                settingsBuffer.restoreAfterFailure(batch)
+                return
+            }
+            val waitingSaved = try {
+                writeSettingsBatch(waiting, allowRetries = false)
+            } catch (t: Throwable) {
+                if (t is CancellationException) {
+                    settingsBuffer.restoreAfterFailure(waiting)
+                    settingsBuffer.restoreAfterFailure(batch)
+                    throw t
+                }
+                false
+            }
+            if (waitingSaved) {
+                val superseded = waiting.keys
+                settingsBuffer.restoreAfterFailure(
+                    batch.filterKeys { key -> key !in superseded },
+                )
+            } else {
+                settingsBuffer.restoreAfterFailure(waiting)
+                settingsBuffer.restoreAfterFailure(batch)
+            }
+            return
         }
     }
 
@@ -1011,11 +1110,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             query = pickerQuery,
         )
         if (pickerApps != filtered) pickerApps = filtered
-        val hasCandidates = AppSearch.pickerHasCandidates(
-            apps = apps,
-            favorites = favorites,
-            excludeFavorites = excludeFavorites,
-        )
+        val hasCandidates = if (!appsLoaded) {
+            true
+        } else {
+            AppSearch.pickerHasCandidates(
+                apps = apps,
+                favorites = favorites,
+                excludeFavorites = excludeFavorites,
+            )
+        }
         if (pickerHasCandidates != hasCandidates) pickerHasCandidates = hasCandidates
     }
 
@@ -1142,23 +1245,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun createHomeRoleRequestIntent(): Intent? = repo.createHomeRoleRequestIntent()
 
     fun onRoleRequestFinished(resultCode: Int) {
-        queryDefaultLauncherState { _ ->
-            val stateAfterQuery = defaultLauncherState
-            val outcome = DefaultLauncherPolicy.classifyRequestResult(
-                resultCode,
-                roleHeld = stateAfterQuery == DefaultLauncherState.DEFAULT,
-            )
-            applyChooseHomeSettingsHint(
-                DefaultLauncherPolicy.chooseHintAfterRoleResult(
-                    current = showChooseHomeSettings,
-                    roleHeld = stateAfterQuery == DefaultLauncherState.DEFAULT,
-                    outcome = outcome,
-                ),
-            )
-            if (DefaultLauncherPolicy.needsSettingsFallback(outcome)) {
-                openDefaultLauncherFallback()
-            }
-        }
+        pendingRoleRequestResult.store(resultCode)
+        queryDefaultLauncherState()
     }
 
     private fun applyChooseHomeSettingsHint(value: Boolean, forcePersist: Boolean = false) {

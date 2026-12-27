@@ -25,20 +25,28 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.core.view.WindowCompat
 import app.paper.launcher.core.DateFormatting
 import app.paper.launcher.core.HeaderFormatting
 import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.TimeScheduling
 import app.paper.launcher.platform.AndroidDatePatternProvider
 import java.time.ZonedDateTime
 import java.util.TimeZone
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val FONT_PRELOAD_DELAY_MS = 300L
 
 @Composable
 fun PaperApp(vm: LauncherViewModel) {
@@ -46,6 +54,33 @@ fun PaperApp(vm: LauncherViewModel) {
     val dark = isSystemInDarkTheme()
     val look = remember(vm.style, dark) { PaperLooks.forLook(vm.style, dark) }
     val activity = context as? Activity
+    val fontResolver = LocalFontFamilyResolver.current
+    LaunchedEffect(fontResolver) {
+        // Wait until the first home frame has been presented, then preload the four
+        // handwriting families once, sequentially, on a dedicated low-priority thread
+        // into the resolver cache that Blocking text resolution later reads.
+        withFrameNanos { }
+        delay(FONT_PRELOAD_DELAY_MS)
+        val dispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "paper-font-preload").apply {
+                priority = Thread.MIN_PRIORITY
+                isDaemon = true
+            }
+        }.asCoroutineDispatcher()
+        try {
+            withContext(dispatcher) {
+                for (style in LetteringStyle.entries) {
+                    if (!LetteringPolicy.usesHandwrittenHeader(style)) continue
+                    try {
+                        fontResolver.preload(PaperFonts.lettering(style))
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } finally {
+            dispatcher.close()
+        }
+    }
 
     SideEffect {
         if (activity != null) {

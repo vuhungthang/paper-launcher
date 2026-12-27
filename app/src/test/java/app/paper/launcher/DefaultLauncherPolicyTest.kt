@@ -4,9 +4,11 @@ import app.paper.launcher.core.DefaultLauncherFallbackTarget
 import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.DefaultLauncherState
 import app.paper.launcher.core.OrderedQueryGate
+import app.paper.launcher.core.PendingRoleRequestResult
 import app.paper.launcher.core.RoleRequestOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,6 +51,34 @@ class DefaultLauncherPolicyTest {
             DefaultLauncherPolicy.applyQueryResult(
                 previous = DefaultLauncherState.UNKNOWN,
                 queryResult = DefaultLauncherState.NOT_DEFAULT,
+            ),
+        )
+    }
+
+    @Test
+    fun roleDialogResultIsKeptForTheQueryAcceptedAfterResume() {
+        val pending = PendingRoleRequestResult()
+        val gate = OrderedQueryGate()
+        // Activity result comes first and its query is issued.
+        pending.store(resultCode = 0)
+        val resultQuery = gate.issue()
+        // onResume then issues a newer query, cancelling the result query.
+        val resumeQuery = gate.issue()
+        assertFalse(gate.accept(resultQuery))
+        // The resume query is accepted and still sees the pending dialog result.
+        assertTrue(gate.accept(resumeQuery))
+        assertTrue(pending.hasPending())
+        val resultCode = pending.take()
+        assertEquals(0, resultCode)
+        assertFalse(pending.hasPending())
+        assertNull(pending.take())
+        val outcome = DefaultLauncherPolicy.classifyRequestResult(resultCode!!, roleHeld = false)
+        assertEquals(RoleRequestOutcome.CANCELLED, outcome)
+        assertTrue(
+            DefaultLauncherPolicy.chooseHintAfterRoleResult(
+                current = false,
+                roleHeld = false,
+                outcome = outcome,
             ),
         )
     }

@@ -54,6 +54,37 @@ class PreferenceWriteBufferTest {
     }
 
     @Test
+    fun successfulWaitingBatchSupersedesFailedKeysWhileKeepingFailedOnlyKeys() {
+        val buffer = PreferenceWriteBuffer()
+        buffer.put("clock", "DIGITAL")
+        buffer.put("style", "PAPER")
+        val failed = buffer.takeBatch()
+        buffer.put("clock", "WORDS")
+        val waiting = buffer.takeBatch()
+        // Waiting batch succeeds; restore only failed keys it did not supersede.
+        buffer.restoreAfterFailure(failed.filterKeys { it !in waiting.keys })
+        assertEquals(mapOf("style" to "PAPER"), buffer.takeBatch())
+    }
+
+    @Test
+    fun failedWaitingBatchRestoresBothWithWaitingValuesWinning() {
+        val buffer = PreferenceWriteBuffer()
+        buffer.put("clock", "DIGITAL")
+        buffer.put("style", "PAPER")
+        val failed = buffer.takeBatch()
+        buffer.put("clock", "WORDS")
+        buffer.put("lettering", "CAVEAT")
+        val waiting = buffer.takeBatch()
+        // Both fail: waiting was newer and must win for the overlapping key.
+        buffer.restoreAfterFailure(waiting)
+        buffer.restoreAfterFailure(failed)
+        assertEquals(
+            mapOf("clock" to "WORDS", "lettering" to "CAVEAT", "style" to "PAPER"),
+            buffer.takeBatch(),
+        )
+    }
+
+    @Test
     fun commitResultIsCheckedAndRetriedLimitedTimesWithDelay() {
         var calls = 0
         val sleeps = ArrayList<Long>()

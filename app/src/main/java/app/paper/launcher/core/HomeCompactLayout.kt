@@ -52,6 +52,26 @@ object HomeCompactLayout {
     )
 
     /**
+     * Reserve used by the header's second selection pass: one full row when favorites
+     * exist, otherwise the measured empty-favorites hint height (zero when no hint shows).
+     */
+    fun headerSelectionMinimumFavoritesHeightDp(
+        visibleCount: Int,
+        compact: Boolean,
+        bottomInsetDp: Float,
+        emptyHintHeightDp: Float,
+    ): Float = if (visibleCount > 0) {
+        minimumFavoritesHeightDp(compact, bottomInsetDp)
+    } else {
+        requiredFavoritesHeightDp(
+            visibleCount = 0,
+            compact = compact,
+            bottomInsetDp = bottomInsetDp,
+            emptyHintHeightDp = emptyHintHeightDp,
+        )
+    }
+
+    /**
      * Height the favorites need from the existing compact/normal layout metrics so the
      * header policy can shrink the header before stealing favorite space.
      */

@@ -303,8 +303,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Shapes are deterministic, one ink colour from the look, with no extra texture/animation.
    Lettering is stored under `lettering` with unknown/corrupt values falling back to Print;
    all handwritten Font definitions explicitly use `FontLoadingStrategy.Blocking`
-   (confirmed the default), only the chosen font loads at start, and the others preload
-   when Options opens so labels never substitute/jump. Options Lettering labels use 14 dp
+   (confirmed the default); only the chosen font loads at start, and the other four load
+   once shortly after the first home frame, sequentially on a low-priority IO thread into
+   the Compose resolver cache that Blocking then reads, so opening Options does no font
+   loading on the main thread. Options Lettering labels use 14 dp
    gaps and wrap as 3 + 2 (Reenie grouped with Caveat) when all five do not fit one line;
    touch targets remain 48 dp. Today is marked by weight 600 plus a small accent underline
    (Print), never colour alone. Words is
@@ -317,7 +319,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    combined with fixed spacing constants; `HomeCompactLayout.requiredFavoritesHeightDp`
    gives the compact/normal space favorites need and includes the measured empty-favorites
    hint height when there are no favorites, while `minimumFavoritesHeightDp` reserves at
-   least one full scrollable favorite row. Header selection prefers the first candidate
+   least one full scrollable favorite row and `headerSelectionMinimumFavoritesHeightDp`
+   uses the measured empty-favorites hint height for the second selection pass when there
+   are no favorites (so the hint is not cut off at 320 × 457 dp/200%). Header selection prefers the first candidate
    fitting the full favorites height, then one fitting that minimum reserve, then the final
    compact fallback (`NONE` + Short date), so favorites stay reachable (including 320 dp
    high compact landscape at 100% and 200% text for every lettering). The version 1.0
@@ -326,7 +330,8 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Month → Week → Short date, then Analog/Words → Digital (e.g. Month + Analog → Week +
    Analog → Short + Analog → Short + Digital). Week/Month grids are built only when a
    candidate can show them, and the 24 formatted Digital reserve times are cached per
-   locale tag/hour format/pattern provider (`HeaderFormatting.digitalReserveTimes`).
+   locale tag/hour format/pattern provider (`HeaderFormatting.digitalReserveTimes`) in a
+   small 8-entry LRU cache.
    Both Words (widest wording) and Digital (fixed sample list covering all hours
    and digits) reserve their measured maximum height, so the header never jumps per minute.
    With a search active, a refresh reuses the grouping already computed off the main thread
@@ -483,8 +488,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    recovery and first-run default seeding as well as normal edits. A failed app load keeps
    the old rows and `appsLoaded` state, leaves the request pending via `RefreshQueue.release`,
    and retries up to `AppLoadRetryPolicy.MAX_ATTEMPTS` (3) with 250/500 ms delay only while
-   the activity is resumed; before the first successful load All apps shows "Loading apps…"
-   instead of "No apps found".
+   the activity is resumed; while never loaded successfully and resumed it then retries
+   every 5 seconds at most 12 times (`MAX_SLOW_RETRIES`), and again on the next resume or
+   package event, while requests that arrived during a failed batch are still processed.
+   Before the first successful load All apps and the picker show "Loading apps…" instead of
+   "No apps found"/"No more apps to add".
 7. **Long press.** Every favorite row and all-apps row uses `combinedClickable` plus a
    labelled custom "Options for …" action and opens the same quiet bottom panel: **App
    info** (`LauncherApps.startAppDetailsActivity` with the component and user of the app,
@@ -524,7 +532,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    "Not shown" and can be removed; Add is offered only when fewer than six favorites are
    visible); and a quiet bottom **Change default home app** row (`Settings.ACTION_HOME_SETTINGS`
    with fallback to app details, then the quiet message). Role state is refreshed on resume
-   and after the dialog returns. Long press cancels once the finger moves beyond touch slop
+   and after the dialog returns; the dialog result is kept pending until the next accepted
+   query, so a resume query cancelling the result query cannot lose a cancelled-dialog
+   hint. Long press cancels once the finger moves beyond touch slop
    in any direction, so a slow horizontal swipe does not open options; after a long press
    fires that gesture cannot also open all apps. The header uses the same long-press
    timeout and standard `LongPress` haptic as empty space, dispatches the same options
@@ -568,7 +578,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     visible. Settings writes use `PreferenceWriteBuffer` to combine pending keys with the
     latest value in one `SharedPreferences.Editor.commit()` batch; `PreferenceWriteRetry`
     checks the boolean result and retries up to three times with a 50 ms sleep on IO
-    without blocking the main thread or adding UI messages. App loads return explicit
+    without blocking the main thread or adding UI messages. If a failed batch has newer
+    waiting edits they are still tried once; cancelled batches are restored without
+    overwriting newer values, and failed settings retry on the next change or next resume. App loads return explicit
     success/failure, keep old rows and the pending request on failure, and retry only while
     resumed. Favorites writes go through one
     ordered save queue: each save runs on IO, exceptions are caught per save, and later
@@ -968,12 +980,12 @@ app/src/main/java/app/paper/launcher/
                                     ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 246 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 252 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (246 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (252 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
@@ -986,15 +998,17 @@ variant, JUnit 4):
   parsing (missing/blank/garbage fall back to None/Full date/Print; case/whitespace
   parsed), and StoredChoicePolicy protects a user choice from a late startup value for
   style/clock/calendar/lettering.
-- `HomeCompactHeaderHeightTest` (3): requiredFavoritesHeightDp from compact/normal
+- `HomeCompactHeaderHeightTest` (4): requiredFavoritesHeightDp from compact/normal
   HomeCompactLayout/HomeMetrics values, zero favorites, empty-favorites hint height
-  included when there are no favorites, and minimum one-row reserve.
-- `HeaderFormattingTest` (10): Digital `Hm`/`hm` skeletons by 12/24-hour with all day-period
+  included when there are no favorites, minimum one-row reserve, and the header selection
+  minimum using hint height when there are no favorites.
+- `HeaderFormattingTest` (11): Digital `Hm`/`hm` skeletons by 12/24-hour with all day-period
   markers a/b/B and adjoining spaces stripped (quoting preserved, no hardcoded fallback),
   Short date best-pattern skeleton order/names (US/GB French), Words fallback to Digital
   outside English, spoken time, 12h TalkBack AM/PM while visible clock omits it, fixed
   Digital reserve samples covering all hours and every Arabic-Indic/Persian/Thai locale
-  digit, cached reserve times per language/hour format, default header predicate, locale
+  digit, cached reserve times per language/hour format with 8-entry eviction, default
+  header predicate, locale
   decimal digits on visible time and short date.
 - `CalendarGridTest` (6): locale first day (US Sunday/GB Monday) and narrow weekday
   labels, week row starting on locale first day with today marked, August 2026 six-week
@@ -1027,9 +1041,10 @@ variant, JUnit 4):
 - `FavoriteMergeTest` (3): merge refreshed labels/system flags by key while preserving
   user edits/order/added/removed entries, unchanged merge returns same instance, sync
   keyed-map reconcile after remove-then-add respects six limit immediately.
-- `DefaultLauncherPolicyTest` (6): tri-state set-default/choose row visibility only for
+- `DefaultLauncherPolicyTest` (7): tri-state set-default/choose row visibility only for
   confirmed NOT_DEFAULT, failed query keeps last confirmed state, ordered query gate rejects
-  older answers, cancel hint row state
+  older answers, role dialog result kept pending for the query accepted after resume,
+  cancel hint row state
   transitions (show on cancel while not default, survive observed-not-default, clear on
   default), granted/cancelled outcomes, cancelled never falls back automatically while
   unavailable role falls back in Home settings → app details → message order.
@@ -1127,12 +1142,15 @@ variant, JUnit 4):
   sampled stroke curve contains the 15%-cut ink box for 22/25/27/28/7 in Patrick, Dancing,
   Caveat and Reenie, Week and Month, at 411 dp/100% (factor exactly 1, desired radii) and
   320 dp/200%, including radius enlargement or shared-factor shrink.
-- `AppLoadRetryPolicyTest` (2): limited retry attempts with 250/500 ms delays only while
-  resumed, and failed load releases the queue in-flight slot while keeping the request
-  pending for retry.
-- `PreferenceWriteBufferTest` (4): waiting writes coalesce latest value per key into one
+- `AppLoadRetryPolicyTest` (3): limited retry attempts with 250/500 ms delays only while
+  resumed, failed load releases the queue in-flight slot while keeping the request pending
+  and detects newer waiting requests, and slow retry is bounded to 12 attempts every 5
+  seconds only while resumed and unloaded.
+- `PreferenceWriteBufferTest` (6): waiting writes coalesce latest value per key into one
   batch, ordered in-flight/newer batches stay separate, failed batch restore keeps newer
-  pending values, and checked commit retries are limited with delay.
+  pending values, successful waiting batch supersedes failed keys while retaining failed
+  only keys, failed waiting restores both with waiting winning, and checked commit retries
+  are limited with delay.
 - `HomeCompactLayoutTest` (5): landscape 275 dp/six favorites shows five whole rows,
   short 320×457-like area shows six whole rows, every standard viewport lands on a
   whole-row boundary with the top gap, less than one row of space still yields a positive

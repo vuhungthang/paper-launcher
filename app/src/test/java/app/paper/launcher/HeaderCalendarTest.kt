@@ -203,6 +203,35 @@ class HeaderFormattingTest {
     }
 
     @Test
+    fun digitalReserveTimesCacheEvictsBeyondEightEntries() {
+        val patterns = RecordingPatterns(mapOf("Hm" to "HH:mm"))
+        val locales = listOf(
+            Locale.US,
+            Locale.UK,
+            Locale.CANADA,
+            Locale.FRANCE,
+            Locale.GERMANY,
+            Locale.ITALY,
+            Locale.JAPAN,
+            Locale.CHINA,
+            Locale.KOREA,
+        )
+        val first = HeaderFormatting.digitalReserveTimes(locales[0], true, patterns)
+        assertSame(first, HeaderFormatting.digitalReserveTimes(locales[0], true, patterns))
+        for (index in 1 until 8) {
+            HeaderFormatting.digitalReserveTimes(locales[index], true, patterns)
+        }
+        val callsAfterEight = patterns.calls.size
+        // The ninth distinct key evicts the oldest entry (locales[0]).
+        HeaderFormatting.digitalReserveTimes(locales[8], true, patterns)
+        assertEquals(callsAfterEight + 24, patterns.calls.size)
+        val callsAfterNinth = patterns.calls.size
+        val recomputed = HeaderFormatting.digitalReserveTimes(locales[0], true, patterns)
+        assertFalse(first === recomputed)
+        assertEquals(callsAfterNinth + 24, patterns.calls.size)
+    }
+
+    @Test
     fun defaultHeaderMatchesOnlyNoneAndFullDate() {
         assertEquals(
             true,

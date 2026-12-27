@@ -34,6 +34,22 @@ class OrderedQueryGate {
     }
 }
 
+class PendingRoleRequestResult {
+    private var pending: Int? = null
+
+    fun store(resultCode: Int) {
+        pending = resultCode
+    }
+
+    fun hasPending(): Boolean = pending != null
+
+    fun take(): Int? {
+        val result = pending
+        pending = null
+        return result
+    }
+}
+
 object DefaultLauncherPolicy {
     const val RESULT_OK = -1
     const val MESSAGE = "Couldn't open settings"
