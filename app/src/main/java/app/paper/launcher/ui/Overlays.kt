@@ -1,5 +1,8 @@
 package app.paper.launcher.ui
 
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,7 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.paper.launcher.core.AppSearch
+import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
@@ -115,6 +119,13 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
 
 @Composable
 fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
+    var roleRequestStartedAt by remember { mutableLongStateOf(0L) }
+    val roleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val elapsed = (SystemClock.elapsedRealtime() - roleRequestStartedAt).coerceAtLeast(0L)
+        vm.onRoleRequestFinished(result.resultCode, elapsed)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -139,6 +150,22 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             TextAction("Done", look) { vm.closeOptions() }
         }
         Spacer(Modifier.height(24.dp))
+        if (DefaultLauncherPolicy.showSetDefaultRow(vm.isDefaultHome)) {
+            TextAction("Set as default launcher", look) {
+                val intent = vm.createHomeRoleRequestIntent()
+                if (intent == null) {
+                    vm.onRoleUnavailable()
+                } else {
+                    roleRequestStartedAt = SystemClock.elapsedRealtime()
+                    try {
+                        roleLauncher.launch(intent)
+                    } catch (_: Throwable) {
+                        vm.onRoleUnavailable()
+                    }
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+        }
         SectionLabel("Style", look)
         Row(
             modifier = Modifier.fillMaxWidth().selectableGroup().padding(top = 4.dp),
@@ -312,11 +339,7 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             if (label != null) "Replace $label" else "Replace favorite"
         }
     }
-    val favoriteKeys = remember(vm.favorites) { vm.favorites.map { it.key }.toHashSet() }
-    val candidates = remember(vm.apps, request, favoriteKeys) {
-        if (request is PickerRequest.Add) vm.apps.filter { it.key !in favoriteKeys } else vm.apps
-    }
-    val filtered = remember(candidates, vm.pickerQuery) { AppSearch.filter(candidates, vm.pickerQuery) }
+    val filtered = vm.pickerApps
     val density = LocalDensity.current
 
     BoxWithConstraints(
@@ -400,10 +423,10 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                     bottom = 24.dp,
                 ),
             ) {
-                if (filtered.isEmpty()) {
+                if (vm.pickerAppsReady && filtered.isEmpty()) {
                     item {
                         BasicText(
-                            text = if (candidates.isEmpty()) "No more apps to add" else "No apps found",
+                            text = if (!vm.pickerHasCandidates) "No more apps to add" else "No apps found",
                             style = PaperType.secondary(look, 16f),
                             modifier = Modifier.padding(
                                 start = 36.6.dp + insets.start,
@@ -412,7 +435,7 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                             ),
                         )
                     }
-                } else {
+                } else if (vm.pickerAppsReady) {
                     items(items = filtered, key = { "${it.key}" }) { app ->
                         PickerRow(
                             entry = app,

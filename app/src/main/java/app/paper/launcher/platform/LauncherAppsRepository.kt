@@ -26,6 +26,17 @@ data class LoadedApps(
     val mainUserSerial: Long,
 )
 
+data class PackageChangeProbe(
+    val trackingAvailable: Boolean,
+    val changed: Boolean,
+    val sequenceNumber: Int?,
+)
+
+data class HomeRoleState(
+    val available: Boolean,
+    val held: Boolean,
+)
+
 class LauncherAppsRepository(context: Context) {
     private val appContext = context.applicationContext
     private val launcherApps: LauncherApps = appContext.getSystemService(LauncherApps::class.java)
@@ -36,6 +47,63 @@ class LauncherAppsRepository(context: Context) {
 
     fun mainUserSerial(): Long =
         runCatching { userManager.getSerialNumberForUser(mainUser) }.getOrDefault(0L)
+
+    fun homeRoleState(): HomeRoleState {
+        val manager = roleManager ?: return HomeRoleState(available = false, held = false)
+        val available = runCatching { manager.isRoleAvailable(RoleManager.ROLE_HOME) }.getOrDefault(false)
+        val held = runCatching { manager.isRoleHeld(RoleManager.ROLE_HOME) }.getOrDefault(false)
+        return HomeRoleState(available = available, held = held)
+    }
+
+    fun isDefaultHome(): Boolean = homeRoleState().held
+
+    fun createHomeRoleRequestIntent(): Intent? {
+        val manager = roleManager ?: return null
+        val state = homeRoleState()
+        if (!state.available) return null
+        return runCatching { manager.createRequestRoleIntent(RoleManager.ROLE_HOME) }.getOrNull()
+    }
+
+    fun readLocaleTag(): String = runCatching {
+        appContext.resources.configuration.locales[0].toLanguageTag()
+    }.getOrElse { java.util.Locale.getDefault().toLanguageTag() }
+
+    fun readProfileStates(): List<String>? = runCatching {
+        launcherApps.profiles.map { handle ->
+            val serial = userManager.getSerialNumberForUser(handle)
+            val quiet = runCatching { userManager.isQuietModeEnabled(handle) }.getOrDefault(false)
+            "s:$serial:q:$quiet"
+        }.sorted()
+    }.getOrNull()
+
+    fun readPackageChangeProbe(previousSequence: Int?): PackageChangeProbe {
+        return try {
+            val base = previousSequence ?: 0
+            val changed = appContext.packageManager.getChangedPackages(base)
+            if (previousSequence == null) {
+                PackageChangeProbe(
+                    trackingAvailable = true,
+                    changed = false,
+                    sequenceNumber = changed?.sequenceNumber ?: 0,
+                )
+            } else {
+                val sequence = changed?.sequenceNumber
+                val didChange = changed != null &&
+                    (sequence != previousSequence || !changed.packageNames.isNullOrEmpty())
+                PackageChangeProbe(
+                    trackingAvailable = true,
+                    changed = didChange,
+                    sequenceNumber = if (didChange) sequence ?: previousSequence else previousSequence,
+                )
+            }
+        } catch (_: Throwable) {
+            PackageChangeProbe(
+                trackingAvailable = false,
+                changed = true,
+                sequenceNumber = previousSequence,
+            )
+        }
+    }
 
     fun userHandleForSerial(serial: Long): UserHandle? {
         if (serial < 0) return null

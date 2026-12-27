@@ -1,3 +1,5 @@
+import java.io.File
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -5,6 +7,47 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+data class ReleaseSigning(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+fun loadReleaseSigning(): ReleaseSigning? {
+    val raw = (project.findProperty("paperSigningProperties") as String?)
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("PAPER_SIGNING_PROPERTIES")?.takeIf { it.isNotBlank() }
+        ?: return null
+    val file = File(raw).let { if (it.isAbsolute) it else rootProject.file(raw) }
+    if (!file.isFile) return null
+    val root = rootProject.projectDir.canonicalFile.toPath()
+    val candidate = file.canonicalFile.toPath()
+    if (candidate.startsWith(root)) {
+        throw GradleException("paperSigningProperties must point at a file outside the repository: $raw")
+    }
+    val properties = Properties()
+    file.inputStream().use { properties.load(it) }
+    val storeFileRaw = properties.getProperty("storeFile")?.trim().orEmpty()
+    val storePassword = properties.getProperty("storePassword")?.trim().orEmpty()
+    val keyAlias = properties.getProperty("keyAlias")?.trim().orEmpty()
+    val keyPassword = properties.getProperty("keyPassword")?.trim().orEmpty()
+    if (storeFileRaw.isEmpty() || storePassword.isEmpty() || keyAlias.isEmpty() || keyPassword.isEmpty()) {
+        return null
+    }
+    val storeFile = File(storeFileRaw).let {
+        if (it.isAbsolute) it else File(file.parentFile, storeFileRaw)
+    }
+    return ReleaseSigning(
+        storeFile = storeFile,
+        storePassword = storePassword,
+        keyAlias = keyAlias,
+        keyPassword = keyPassword,
+    )
+}
+
+val releaseSigning = loadReleaseSigning()
 
 android {
     namespace = "app.paper.launcher"
@@ -14,13 +57,32 @@ android {
         applicationId = "app.paper.launcher"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = releaseSigning.storeFile
+                storePassword = releaseSigning.storePassword
+                keyAlias = releaseSigning.keyAlias
+                keyPassword = releaseSigning.keyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            if (releaseSigning != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -1,0 +1,83 @@
+package app.paper.launcher.core
+
+data class RefreshObservation(
+    val localeTag: String,
+    val profileStates: List<String>?,
+    val packageSequence: Int?,
+    val packageTrackingAvailable: Boolean,
+)
+
+data class ResumeSignals(
+    val localeChanged: Boolean,
+    val profilesChanged: Boolean,
+    val packagesChanged: Boolean?,
+) {
+    val externalChange: Boolean
+        get() = localeChanged || profilesChanged || packagesChanged != false
+}
+
+object AppRefreshPolicy {
+    const val RETRY_DEBOUNCE_MS = 60L
+
+    fun diffObservation(
+        previous: RefreshObservation?,
+        current: RefreshObservation?,
+    ): ResumeSignals {
+        if (previous == null || current == null) {
+            return ResumeSignals(localeChanged = true, profilesChanged = true, packagesChanged = null)
+        }
+        val localeChanged = previous.localeTag != current.localeTag
+        val previousProfiles = previous.profileStates
+        val currentProfiles = current.profileStates
+        val profilesChanged = previousProfiles == null || currentProfiles == null ||
+            previousProfiles != currentProfiles
+        val packagesChanged: Boolean? = when {
+            !previous.packageTrackingAvailable || !current.packageTrackingAvailable -> null
+            previous.packageSequence == null || current.packageSequence == null -> null
+            previous.packageSequence != current.packageSequence -> true
+            else -> false
+        }
+        return ResumeSignals(
+            localeChanged = localeChanged,
+            profilesChanged = profilesChanged,
+            packagesChanged = packagesChanged,
+        )
+    }
+
+    fun shouldRefreshOnResume(
+        appsLoaded: Boolean,
+        refreshInFlight: Boolean,
+        dirty: Boolean,
+        signals: ResumeSignals,
+    ): Boolean {
+        if (!appsLoaded) return !refreshInFlight
+        if (refreshInFlight) return signals.externalChange
+        if (dirty) return true
+        return signals.externalChange
+    }
+}
+
+class RefreshQueue {
+    var inFlight: Boolean = false
+        private set
+    private var requests: Long = 0L
+    private var completed: Long = 0L
+
+    fun request() {
+        requests++
+    }
+
+    fun hasPending(): Boolean = requests > completed
+
+    fun begin(): Long? {
+        if (inFlight) return null
+        inFlight = true
+        return requests
+    }
+
+    fun complete(ticket: Long): Boolean {
+        inFlight = false
+        if (ticket > completed) completed = ticket
+        return requests > ticket
+    }
+}

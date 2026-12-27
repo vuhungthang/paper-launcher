@@ -27,8 +27,9 @@ object FavoritesReconciler {
         suspendedKeys: Set<AppKey> = emptySet(),
         confirmedRemovedKeys: Set<AppKey> = emptySet(),
         maxVisible: Int = FavoriteListOps.MAX_VISIBLE,
+        appsByKey: Map<AppKey, AppEntry>? = null,
     ): ReconcileResult {
-        val appsByKey = apps.associateBy { it.key }
+        val byKey = appsByKey ?: apps.associateBy { it.key }
         val visible = ArrayList<Favorite>()
         val hidden = ArrayList<Favorite>()
         val removed = ArrayList<Favorite>()
@@ -38,7 +39,7 @@ object FavoritesReconciler {
                 removed.add(favorite)
                 continue
             }
-            val app = appsByKey[favorite.key]
+            val app = byKey[favorite.key]
             val suspended = favorite.key in suspendedKeys || (app != null && app.isSuspended)
             if (app != null && !suspended && visible.size < maxVisible) {
                 visible.add(

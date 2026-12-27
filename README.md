@@ -1,4 +1,4 @@
-# Paper Launcher, version 1
+# Paper Launcher, version 1.1
 
 A calm, original Android home screen for daily use on a Pixel 7. Personal, offline, no
 INTERNET permission, no analytics, no network use. This is the **Quiet** design from
@@ -7,7 +7,7 @@ white) and **Paper** (warm), each following the system light/dark setting — fo
 total. Default style is Mono.
 
 Application id `app.paper.launcher`, label "Paper". Kotlin + Jetpack Compose, one `:app`
-module, minSdk 31, compileSdk/targetSdk 36, JVM 17.
+module, minSdk 31, compileSdk/targetSdk 36, JVM 17. Version 1.1 (`versionCode` 2).
 
 ## Build, test, lint
 
@@ -22,8 +22,35 @@ export ANDROID_HOME="<path to Android SDK>"
 export JAVA_HOME="<path to JDK 21>"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-./gradlew --no-daemon --max-workers=3 assembleDebug test lint
+./gradlew --no-daemon --max-workers=2 assembleDebug assembleRelease test lint
 ```
+
+Release builds enable R8 (`isMinifyEnabled = true`) and resource shrinking
+(`isShrinkResources = true`); debug builds are unchanged. `app/proguard-rules.pro` keeps
+only rules proven necessary (currently none beyond AndroidX/Kotlin consumer rules and the
+manifest-generated activity keeps); the bundled fonts and `assets/licenses/` survive
+shrinking.
+
+### Release signing (external file only)
+
+Release signing is read only when a **properties file outside the repository** is named by
+either the Gradle property `paperSigningProperties` or the environment variable
+`PAPER_SIGNING_PROPERTIES`:
+
+```properties
+# outside the repo, e.g. ~/.config/paper/signing.properties
+storeFile=/absolute/or/relative/to/this/file/paper-release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+A relative `storeFile` is resolved from the properties file's directory; a relative
+properties-file path is resolved from the repository root (so it works from any working
+directory). When no file is named (or the file is absent/incomplete), the build still
+succeeds and produces an **unsigned** `app/build/outputs/apk/release/app-release-unsigned.apk`
+— never a debug-signed release. Put signing files and keystores outside the repository and
+never commit them.
 
 The Gradle wrapper (Gradle 8.11.1) was copied from a local `hex-viet/android` project
 (wrapper files only — no `gradle.properties`, signing or keys). The distribution URL and
@@ -55,9 +82,22 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
 ## Set as the home app
 
 1. Open **Paper** once from the app drawer (it registers both `HOME` and `LAUNCHER`).
-2. Long-press empty space on the home screen → **Change default home app** opens the system
-   home-app chooser. (Or use **Settings → Apps → Default apps → Home app**.)
-3. Choose **Paper**.
+2. Long-press empty space on the home screen to open the options panel.
+3. When Paper is not the default home app, **Set as default launcher** appears near the
+   top above **Style**. One tap opens Android's own role dialog (`RoleManager`, `ROLE_HOME`);
+   after granting, the row disappears. Cancelling the dialog (Back or outside tap) returns
+   to the options panel without opening settings, and the next tap shows the dialog again.
+   If the role is unavailable, the dialog cannot open, or Android returns immediately
+   without showing it (repeated refusals are auto-denied), Paper falls back to **Home
+   settings** (`ACTION_HOME_SETTINGS`), then App details for Paper
+   (`ACTION_APPLICATION_DETAILS_SETTINGS`, `package:app.paper.launcher`), then the quiet
+   "Couldn't open settings" message. A suppressed request is distinguished from a normal
+   cancel by an immediate `RESULT_CANCELED` (under 300 ms); SDK 36 has no public
+   `shouldShowRequestRoleRationale`, so no hidden API is used and no `NEW_TASK` flag is put
+   on the role intent (which would lose the activity result).
+4. A quiet bottom row, **Change default home app**, still opens the system home settings
+   (with the same fallback chain). (Or use **Settings → Apps → Default apps → Home app**.)
+5. Choose **Paper**.
 
 ## Get the old home screen back (if something goes wrong)
 
@@ -258,7 +298,14 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    broadcasts, profile/suspend/external-storage/locale broadcasts and `onResume` refresh the
    list off the main thread, in foreground and background. Callbacks/receivers/observers are
    registered once in the retained ViewModel and unregistered in `onCleared`; there are no
-   extra threads, so recreation does not leak or double-register them.
+   extra threads, so recreation does not leak or double-register them. Refresh requests
+   coalesce in one queue: events arriving during a load trigger another load after it (never
+   dropped), and `onResume` cheap-checks locale, profile list/quiet mode and
+   `PackageManager.getChangedPackages` sequence first, so unchanged resumes do no full app
+   load while missed or untrackable changes still reload safely. The initial load and first
+   resume do not start duplicate loads. App entries, keys, sorting, grouping, search
+   filtering and favorite reconciliation run off the main thread, and equal state (full
+   entry fields, not just keys or size) is not republished or persisted again.
 7. **Long press.** Every favorite row and all-apps row uses `combinedClickable` plus a
    labelled custom "Options for …" action and opens the same quiet bottom panel: **App
    info** (`LauncherApps.startAppDetailsActivity` with the component and user of the app,
@@ -271,13 +318,16 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    message when six favorites are visible).
 8. **Styles.** Mono and Paper, default Mono. Both follow `isSystemInDarkTheme()` (four
    looks) and update when the system light/dark setting changes. Long-press empty space on
-   home (not the date, mark, favorites or edge strip) opens one panel containing only: the
-   Mono/Paper switch (one selectable control group; applies immediately and is persisted
-   with `commit()` off the main thread), the favorite editor (up/down reorder, Replace,
-   Remove, Add with searchable app picker; hidden/overflow entries are labelled "Not shown"
-   and can be removed; Add is offered only when fewer than six favorites are visible), and
-   **Change default home app** (`Settings.ACTION_HOME_SETTINGS` with a fallback to
-   `Settings.ACTION_SETTINGS`). Long press cancels once the finger moves beyond touch slop
+   home (not the date, mark, favorites or edge strip) opens one panel containing: when
+   Paper is not default, **Set as default launcher** near the top above Style (role dialog
+   via `RoleManager` with the settings fallbacks described above; absent when default);
+   the Mono/Paper switch (one selectable control group; applies immediately and is
+   persisted with `commit()` off the main thread); the favorite editor (up/down reorder,
+   Replace, Remove, Add with searchable app picker; hidden/overflow entries are labelled
+   "Not shown" and can be removed; Add is offered only when fewer than six favorites are
+   visible); and a quiet bottom **Change default home app** row (`Settings.ACTION_HOME_SETTINGS`
+   with fallback to app details, then the quiet message). Role state is refreshed on resume
+   and after the dialog returns. Long press cancels once the finger moves beyond touch slop
    in any direction, so a slow horizontal swipe does not open options; after a long press
    fires that gesture cannot also open all apps. At large font sizes the favorite row
    actions wrap as tidy pairs (Up/Down, Replace/Remove) rather than leaving one alone.
@@ -300,9 +350,12 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     is immediate.
 11. **Robustness.** App launch, app info, uninstall start and settings start are all
     wrapped; failures show a quiet in-app message (live region for TalkBack) and refresh
-    the list. No package, file or settings query runs on the main thread (favorites/style
-    load and save, app list load, suspension checks, default hint resolution,
-    animation-scale reads all run on `Dispatchers.IO`). Favorites writes go through one
+    the list. No package, file or settings query, indexing, key building, sorting,
+    grouping, search filtering or favorite reconciliation runs on the main thread
+    (favorites/style load and save, app list load, reducer, suspension checks, default hint
+    resolution, animation-scale reads run on `Dispatchers.IO`/`Dispatchers.Default`; the
+    picker and all-apps search results are computed in background and published with
+    equality guards). Favorites writes go through one
     ordered save queue: each save runs on IO, exceptions are caught per save, and later
     saves still run; the initial read is enqueued before any save (edits and full-removal
     signals arriving before the read completes are queued as mutations and applied on top
@@ -568,36 +621,67 @@ app/src/main/java/app/paper/launcher/
     AccessibilityLabels.kt          row/date accessibility label composition
     EdgeStripGeometry.kt            aligned touch area, full-strip exclusion, clamped fallback
     EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
-    StyleSetting.kt                 Mono/Paper + DateFormatting + one-shot midnight delay + Motion
+    StyleSetting.kt                 Mono/Paper + DateFormatting (per-locale cached formatters)
+                                    + one-shot midnight delay + Motion
+    DefaultLauncherPolicy.kt        role result classification, cancel vs suppressed
+                                    (300 ms), set-default row visibility, settings fallback
+                                    order and app-details data URI
+    AppRefreshPolicy.kt             resume diff of locale/profile/package sequence,
+                                    refresh decision, single RefreshQueue coalescing
+    AppLoadReducer.kt               off-main app-list reduce: keys, alphabet, defaults,
+                                    reconcile, full/query AppListGrouping (sections + headers)
     Contrast.kt                     WCAG contrast helpers
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
-                                    suspension checks, launch/app info, user id→serial
+                                    suspension checks, launch/app info, user id→serial,
+                                    RoleManager state/request intent, resume observation
+                                    (locale, profile quiet state, package change probe)
     FileFavoriteStorage.kt          atomic dual-file storage, 256 KiB capped reads
   ui/
-    LauncherViewModel.kt            state, IO coroutines, ordered save queue, pending edits,
-                                    full-removal matching, callbacks/broadcasts, actions
+    LauncherViewModel.kt            state with equality guards, IO/Default coroutines,
+                                    refresh queue, resume checks, role state/dialog result,
+                                    ordered save queue, pending edits, full-removal matching,
+                                    callbacks/broadcasts, actions
     PaperTheme.kt                   four looks, static font families per used weight
     PaperApp.kt                     edge-to-edge, system bars, date broadcasts (no TIME_TICK),
                                     one-shot midnight, back handling, overlays
-    Components.kt                   insets, mark, paper surface/grain, date header, actions,
+    Components.kt                   insets, mark, paper surface/grain (one shared cached
+                                    brush per dark/light look), date header, actions,
                                     search, message
     HomeScreen.kt                   home layout, swipe up / long-press empty space
     AllAppsScreen.kt                compact date, search, grouped LazyColumn, scroll-to-letter
+                                    (grouping supplied by the ViewModel; offscreen mask layer
+                                    only when fades/inset/peek are active)
     AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
-    Overlays.kt                     context menu, home options panel, favourite picker
+    Overlays.kt                     context menu, home options panel (RoleManager top row and
+                                    ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 153 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 169 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (153 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (169 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
   includes weekday and month-day.
+- `AppLoadReducerTest` (6): equal state does not rewrite favorites, changed label /
+  system flag / suspended flag with the same keys are distinct states, defaults only seed
+  on readable uninitialized stores, reconcile hides missing/suspended/overflow without
+  deleting, full/query grouping and header indices match alphabet grouping, selected
+  letter fallback.
+- `AppRefreshPolicyTest` (6): unchanged resume needs no reload, install/removal/update/
+  rename/component/enable/disable/suspend events (dirty), locale change, profile
+  add/remove/pause quiet-mode change and advanced package sequence trigger reload,
+  unavailable change tracking forces a safe reload, initial load plus first resume do not
+  duplicate loads, events during an in-flight load are not dropped, debounce requests
+  coalesce.
+- `DefaultLauncherPolicyTest` (4): set-default row only when not default, granted/held
+  role results, first Back/outside cancel distinguished from suppressed dialog by elapsed
+  time, unavailable role falls back in Home settings → app details → message order with
+  `package:` data URI.
 - `AppAlphabetTest` (13): normalization incl. combining Éclair and Vietnamese, sorting,
   section grouping/order, exam set (Apple, Éclair precomposed/combining, Đào, Đèn, Äpfel,
   3M, #tag, emoji, Греция, 日本語, blank-label package fallback, two Notes), `#` group,
@@ -732,6 +816,19 @@ the Pixel 7 in the later device step:
   background.
 - Whether every OEM exposes `FLAG_SUSPENDED` and role/intent/category defaults like
   AOSP/Pixel.
+- Role dialog flow on device: first Back/outside cancel returning to options without
+  settings, next tap showing the role dialog again, suppression after repeated refusals
+  falling through Home settings → app details → quiet message, and role state refresh on
+  resume/return; the suppressed-vs-cancel heuristic is the 300 ms result threshold because
+  SDK 36 has no public `shouldShowRequestRoleRationale`.
+- Release R8/resource-shrunk APK at runtime (startup, ViewModel reflection with no custom
+  keep rules, fonts and licenses loading), and signing with an external keystore file
+  (unsigned release was verified here; no keystore was created/read).
+- Resume refresh decisions against real broadcasts/process death (missed callbacks,
+  package sequence tracking, profile quiet mode, locale change), and off-main picker/
+  search/grouping updates under load.
+- Shared cached grain brush output matching the previous per-surface bitmaps, and the
+  conditional all-apps offscreen layer producing identical fade pixels.
 
 ## Optional ideas (not built in v1)
 

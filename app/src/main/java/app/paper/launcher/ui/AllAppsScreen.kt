@@ -48,7 +48,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.AppAlphabet
-import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.DateLabels
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
@@ -80,20 +79,9 @@ fun AllAppsScreen(
         val startPad = 36.6.dp + insets.start
         val listEndPad = 64.dp + insets.end
 
-        val filtered = remember(vm.apps, vm.query) {
-            if (vm.query.isBlank()) vm.apps else AppSearch.filter(vm.apps, vm.query)
-        }
-        val sections = remember(filtered) { AppAlphabet.groupSorted(filtered) }
+        val sections = vm.groupedApps.sections
         val listState = rememberLazyListState()
-        val headerIndices = remember(sections) {
-            val indices = HashSet<Int>()
-            var index = 0
-            for (section in sections) {
-                indices.add(index)
-                index += 1 + section.apps.size
-            }
-            indices
-        }
+        val headerIndices = vm.groupedApps.headerIndices
         val peekActive by remember(sections, headerIndices) {
             derivedStateOf {
                 val first = listState.firstVisibleItemIndex
@@ -130,10 +118,12 @@ fun AllAppsScreen(
             if (listGapDp > 0f) {
                 Spacer(Modifier.height(listGapDp.dp))
             }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+            val fadeActive = plan.topFadeDp > 0f ||
+                plan.bottomFadeDp > 0f ||
+                softPeek ||
+                plan.bottomSafeInsetDp > 0f
+            val fadeModifier = if (fadeActive) {
+                Modifier
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithCache {
                         val listHeightDp = if (this.density > 0f) size.height / this.density else 0f
@@ -159,7 +149,15 @@ fun AllAppsScreen(
                                 drawRect(brush = mask, blendMode = BlendMode.DstIn)
                             }
                         }
-                    },
+                    }
+            } else {
+                Modifier
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(fadeModifier),
             ) {
                 if (sections.isEmpty()) {
                     BasicText(

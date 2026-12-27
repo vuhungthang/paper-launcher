@@ -140,10 +140,17 @@ private fun createPaperGrainBrush(dark: Boolean): ShaderBrush {
     return ShaderBrush(BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT))
 }
 
+private object PaperGrain {
+    private val lightBrush: ShaderBrush by lazy { createPaperGrainBrush(dark = false) }
+    private val darkBrush: ShaderBrush by lazy { createPaperGrainBrush(dark = true) }
+
+    fun brush(dark: Boolean): ShaderBrush = if (dark) darkBrush else lightBrush
+}
+
 @Composable
 fun Modifier.paperSurface(look: PaperLook, offset: Offset = Offset.Zero): Modifier {
     val brush = remember(look.dark, look.grain) {
-        if (look.grain) createPaperGrainBrush(look.dark) else null
+        if (look.grain) PaperGrain.brush(look.dark) else null
     }
     return drawBehind {
         drawRect(look.background)

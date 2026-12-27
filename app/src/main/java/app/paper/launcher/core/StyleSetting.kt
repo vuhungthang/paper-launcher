@@ -6,6 +6,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class StyleSetting(val stored: String) {
     MONO("mono"),
@@ -20,14 +21,21 @@ enum class StyleSetting(val stored: String) {
 }
 
 object DateFormatting {
+    private val weekdayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val monthDayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
     fun format(instant: Instant, zone: ZoneId, locale: Locale): DateLabels {
         val zoned = instant.atZone(zone)
         return format(zoned, locale)
     }
 
     fun format(zoned: ZonedDateTime, locale: Locale): DateLabels {
-        val weekday = DateTimeFormatter.ofPattern("EEEE", locale).format(zoned)
-        val monthDay = DateTimeFormatter.ofPattern("MMMM d", locale).format(zoned)
+        val weekday = weekdayFormatters
+            .computeIfAbsent(locale) { DateTimeFormatter.ofPattern("EEEE", it) }
+            .format(zoned)
+        val monthDay = monthDayFormatters
+            .computeIfAbsent(locale) { DateTimeFormatter.ofPattern("MMMM d", it) }
+            .format(zoned)
         return DateLabels(weekday = weekday, monthDay = monthDay)
     }
 
