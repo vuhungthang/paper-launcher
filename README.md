@@ -22,9 +22,11 @@ export ANDROID_HOME="<path to Android SDK>"
 export JAVA_HOME="<path to JDK 21>"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-./gradlew --no-daemon --max-workers=2 assembleDebug assembleRelease test lint
+./gradlew --no-daemon --max-workers=2 -Ppaper.allowUnsignedRelease=true assembleDebug assembleRelease test lint
 ```
 
+The `-Ppaper.allowUnsignedRelease=true` opt-in is required only for the release APK when
+no signing source is configured; `assembleDebug`, `test` and `lint` run without it.
 Release builds enable R8 (`isMinifyEnabled = true`) and resource shrinking
 (`isShrinkResources = true`); debug builds are unchanged. `app/proguard-rules.pro` keeps
 only rules proven necessary (currently none beyond AndroidX/Kotlin consumer rules and the
@@ -47,15 +49,22 @@ keyPassword=...
 
 A relative `storeFile` is resolved from the properties file's directory; a relative
 properties-file path is resolved from the repository root (so it works from any working
-directory). Only when **neither** the `paperSigningProperties` Gradle property **nor**
-`PAPER_SIGNING_PROPERTIES` is set does the build produce an unsigned
-`app/build/outputs/apk/release/app-release-unsigned.apk` — never a debug-signed release.
-If either is set but the properties file is missing, a required field (`storeFile`,
-`storePassword`, `keyAlias`, `keyPassword`) is missing, or the keystore (`storeFile`) is
-missing, release packaging tasks (`packageRelease`/`bundleRelease`/`assembleRelease`) fail
-with a clear message naming the missing item and never printing a value; `test` and
-`lint` still configure and run. Put signing files and keystores outside the repository
-and never commit them.
+directory). With a signing source set, release packaging signs the APK; when **neither**
+`paperSigningProperties` nor `PAPER_SIGNING_PROPERTIES` is set, release packaging
+(`packageRelease`/`bundleRelease`/`packageReleaseBundle`/`assembleRelease`) fails with a
+clear message unless the explicit opt-in `-Ppaper.allowUnsignedRelease=true` is passed,
+in which case it produces `app/build/outputs/apk/release/app-release-unsigned.apk` — never
+a debug-signed release. `assembleDebug`, `test` and `lint` keep working without any
+signing property. If a source is set but the properties file is missing, a required field
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) is missing, or the keystore
+(`storeFile`) is missing, release packaging fails with a clear message naming the missing
+item and never printing a value. Both the properties file and the resolved canonical
+`storeFile` (symlinks included) must be outside the repository, and on POSIX file systems
+both must be owner-only read/write: group- or other-readable/writable files fail with a
+clear message (never printing values). `test` and `lint` still configure and run. Put
+signing files and keystores outside the repository and never commit them; `.gitignore`
+covers `*.jks`, `*.keystore`, `*.p12`, `*.pfx`, `*.bks`, `*.jceks`, `*.pem`, `*.key`,
+`keystore.properties` and `signing.properties`.
 
 The Gradle wrapper (Gradle 8.11.1) was copied from a local `hex-viet/android` project
 (wrapper files only — no `gradle.properties`, signing or keys). The distribution URL and
@@ -87,7 +96,8 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
 ## Set as the home app
 
 1. Open **Paper** once from the app drawer (it registers both `HOME` and `LAUNCHER`).
-2. Long-press empty space on the home screen to open the options panel.
+2. Long-press empty space on the home screen (or anywhere on the home header, including
+   the default Full date) to open the options panel.
 3. When Paper is not the default home app, **Set as default launcher** appears near the
    top above **Style**. One tap opens Android's own role dialog (`RoleManager`, `ROLE_HOME`);
    after granting, the row disappears. Cancelling the dialog (Back or outside tap) never
@@ -95,7 +105,10 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
    result while Paper is still not default shows one quiet extra row directly below it,
    **Choose in Home settings** (`ACTION_HOME_SETTINGS`, then App details for Paper
    (`ACTION_APPLICATION_DETAILS_SETTINGS`, `package:app.paper.launcher`), then the quiet
-   "Couldn't open settings" message). That hint state is saved in the existing prefs and
+   "Couldn't open settings" message). Each settings intent is resolved first and started
+   explicitly only when the resolved activity belongs to a system app; otherwise it falls
+   through the same chain (narrow `<queries>` entries cover both actions, no new
+   permission). That hint state is saved in the existing prefs and
    survives rotation/recreation, clearing when Paper becomes the default (no hidden
    `shouldShowRequestRoleRationale` is used and no `NEW_TASK` flag is put on the role
    intent, which would lose the activity result). If the role is unavailable or the role
@@ -219,8 +232,15 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    `BackHandler` is always enabled: Back closes the topmost overlay/picker/options/all-apps
    or search step and on plain home consumes and does nothing.
 2. **Home screen.** The default header (clock **None**, calendar **Full date**) is
-   pixel-identical to version 1: weekday + month/day from `java.time` with the current
-   `Locale`, the handwritten mark, and the same spacing. Two saved settings below Style
+   pixel-identical to version 1 in English (US): weekday + month/day from `java.time`
+   with the current `Locale`, the handwritten mark, and the same spacing. Full date uses
+   the platform best pattern for the `MMMMd` skeleton (`DateFormat.getBestDateTimePattern`
+   via `DatePatternProvider`), so en-US stays "December 27" (same two lines and TalkBack
+   text), en-GB reads "27 December" and vi-VN reads "27 tháng 12". Locale decimal digits
+   (`DecimalStyle.of(locale)`) apply to visible times, dates and day numbers (for example
+   ar-EG, fa-IR and th-TH-u-nu-thai Arabic-Indic/Persian/Thai digits), including the fixed
+   Digital reserve samples that cover every locale digit and are measured with the same
+   formatted text; Latin-digit locales are unchanged. Two saved settings below Style
    add header choices: **CLOCK** — None (default), Digital (serif Newsreader numerals,
    follows the system 12/24-hour setting via `DateFormat.is24HourFormat`, skeleton `Hm`
    / `hm` with all unquoted day-period markers `a`/`b`/`B` and adjoining spaces stripped
@@ -255,6 +275,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    fit, the smallest is used and the existing compact favorite scrolling keeps favorites
    reachable. Both Words (widest wording) and Digital (fixed sample list covering all hours
    and digits) reserve their measured maximum height, so the header never jumps per minute.
+   With a search active, a refresh reuses the grouping already computed off the main thread
+   while the current query still matches it (only a changed query or blank state rebuilds),
+   and no stale rows or empty frames appear. Keystroke filtering of precomputed keys stays
+   synchronous after a standalone warmed JVM benchmark of the compiled code at 350 and 1000
+   apps (typical subset/prefix and worst all-match/long-miss, search and picker, median and
+   worst) stayed well under 2 ms at 1000 apps (worst ~0.38 ms, medians <=0.04 ms), so no
+   coroutine row path was added.
    Time updates exactly at minute boundaries only while the activity is resumed,
    home is visible (not all-apps/options/picker) and a clock is shown
    (`TimeScheduling.millisUntilNextMinute`); otherwise a looping next-midnight wait runs
@@ -267,8 +294,8 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Each header choice is one accessible button node with one
    combined time + date description (grid cells are cleared from semantics; no live region
    and no per-minute announcement; 12-hour TalkBack time includes AM/PM while the visible
-   clock omits it), and keeps the existing tap/all-apps and "Home options"
-   actions. Choices use the existing `paper` SharedPreferences store (keys `clock` and
+   clock omits it), and keeps the existing tap/all-apps action plus, on home, the long-click
+   "Options" action; the All-apps header keeps only its tap back to favorites. Choices use the existing `paper` SharedPreferences store (keys `clock` and
    `calendar`); missing/unknown stored values fall back to None/Full date and existing
    installs keep the defaults. Style, clock and calendar preference writes share one
    serialized writer (ordered commits), and startup values never overwrite a choice the
@@ -317,7 +344,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    through `EdgeScrubController`: one light `CLOCK_TICK` haptic per letter change (no
    VIBRATE permission), down/move/up handled in the real pointer loop, and a cancelled
    pointer (system Back gesture, rotation, dialog) ends the scrub with no letter change or
-   haptic, leaving the next scrub working. The strip places every letter at a computed
+   haptic, leaving the next scrub working. Leaving All apps by any route (for example a
+   second finger tapping the date header, Back, or a Home intent) immediately cancels the
+   in-flight scrub pointer input instead of waiting for the first finger to lift; letter
+   selection is rejected once All apps is left, no haptic fires and no scroll request is
+   left behind for the next opening. The strip places every letter at a computed
    center and shrinks base/selected sizes and spacing to the measured height, so all
    letters (including `#`) stay visible in landscape and short 320 × 457 dp screens; the
    same centers drive touch mapping. The all-apps list is one continuous sorted grouped
@@ -407,7 +438,8 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    from a context menu whose keyboard was already cleared.
 8. **Styles.** Mono and Paper, default Mono. Both follow `isSystemInDarkTheme()` (four
    looks) and update when the system light/dark setting changes. Long-press empty space on
-   home (not the date, mark, favorites or edge strip) opens one panel containing: when
+   home or anywhere on the home header (every clock and calendar kind, including the
+   default Full date; not favorites or the right-edge strip) opens one panel containing: when
    Paper is not default, **Set as default launcher** near the top above Style (role dialog
    via `RoleManager` with the settings fallbacks described above; absent when default);
    the Mono/Paper switch (one selectable control group; applies immediately and is
@@ -423,7 +455,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    with fallback to app details, then the quiet message). Role state is refreshed on resume
    and after the dialog returns. Long press cancels once the finger moves beyond touch slop
    in any direction, so a slow horizontal swipe does not open options; after a long press
-   fires that gesture cannot also open all apps. At large font sizes the favorite row
+   fires that gesture cannot also open all apps. The header uses the same long-press
+   timeout and standard `LongPress` haptic as empty space, dispatches the same options
+   action, and suppresses its normal tap-to-All-apps on release; `HeaderTapGuard` is
+   untouched by a long press. TalkBack exposes a long-click action labelled "Options" on
+   the home header, while a normal tap keeps "Open all apps". The All-apps date header
+   keeps only its tap back to favorites (no long press), and the right-edge alphabet strip
+   keeps priority where its zone overlaps the header. Resting pixels are unchanged. At large font sizes the favorite row
    actions wrap as tidy pairs (Up/Down, Replace/Remove) rather than leaving one alone.
    No other settings exist.
 9. **Look.** Follows `design/README.md` and the PNGs (see Look and layout above).
@@ -717,13 +755,17 @@ app/src/main/java/app/paper/launcher/
     HomeCompactLayout.kt            compact-height whole-row viewport planning
     ListLayoutPolicy.kt             short-screen header/search collapse, fades and mask stops
     HomeGestures.kt                 favorites-overflow scroll policy, edge/swipe threshold,
-                                    long-press movement cancellation
-    AccessibilityLabels.kt          row/date accessibility label composition
+                                    long-press movement cancellation, header tap/long-press
+                                    action mapping
+    AccessibilityLabels.kt          row/date accessibility label composition, home header
+                                    long-click "Options" label
+    SettingsIntentPolicy.kt         explicit settings target only for resolved system apps
     EdgeStripGeometry.kt            aligned touch area, full-strip exclusion, clamped fallback
     EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
-    StyleSetting.kt                 Mono/Paper + DateFormatting (per-locale cached formatters,
-                                    rounded-up next-midnight delay) + StoredChoicePolicy
-                                    + Motion
+    StyleSetting.kt                 Mono/Paper + DateFormatting (platform MMMMd best pattern
+                                    via DatePatternProvider, locale DecimalStyle digits,
+                                    per-locale/pattern cached formatters, rounded-up
+                                    next-midnight delay) + StoredChoicePolicy + Motion
     DefaultLauncherPolicy.kt        role result classification, cancel "Choose in Home
                                     settings" hint state, set-default row visibility,
                                     settings fallback order and app-details data URI
@@ -733,16 +775,19 @@ app/src/main/java/app/paper/launcher/
                                     resume with another profile, else 10 min elapsed)
     AppLoadReducer.kt               off-main app-list reduce: keys, alphabet, defaults,
                                     reconcile, full/query AppListGrouping (sections + headers),
-                                    resolveSelectedLetter retaining live valid selection
+                                    resolveSelectedLetter retaining live valid selection,
+                                    reuse computed query grouping while query still matches
     HeaderSetting.kt                ClockStyle / CalendarStyle stored values + defaults,
                                     HeaderChoice
     HeaderFormatting.kt             DatePatternProvider interface, English-only TimeWords
                                     (exact rule), digital/short-date formatting (all day-
                                     period markers a/b/B stripped without hardcoded
-                                    fallback), 12h talkback AM/PM, fixed Digital reserve
-                                    samples, effective clock locale fallback, spoken time
+                                    fallback, locale DecimalStyle digits), 12h talkback AM/PM,
+                                    fixed Digital reserve samples, effective clock locale
+                                    fallback, spoken time
     CalendarGrid.kt                 locale WeekFields first day, narrow weekday names,
-                                    locale day labels, week row and month grid (4–6 weeks)
+                                    locale DecimalStyle day labels, week row and month
+                                    grid (4–6 weeks)
     HeaderLayoutPolicy.kt           Month→Week→Short then Analog/Words→Digital fallback
                                     candidates/selection, measured height composition,
                                     TimeScheduling minute-boundary delay + wake margin +
@@ -763,17 +808,23 @@ app/src/main/java/app/paper/launcher/
                                     clock/calendar/style choices with one serialized
                                     preference writer, startup choice protection, ordered
                                     save queue, pending edits, full-removal matching,
+                                    computed grouping reuse, scrub cancellation signal,
+                                    settings intents resolved/explicit for system apps,
                                     callbacks/broadcasts, actions
     PaperTheme.kt                   four looks, static font families per used weight
-    PaperApp.kt                     edge-to-edge, system bars, date/time broadcasts, 12/24
-                                    observer re-read on resume, resume-aware looping
+    PaperApp.kt                     edge-to-edge, system bars, date/time broadcasts (labels
+                                    formatted with platform best pattern + locale digits),
+                                    12/24 observer re-read on resume, resume-aware looping
                                     minute/midnight scheduling with wake margin, stable
                                     default-header params, back handling, overlays
     Components.kt                   insets, mark, paper surface/grain (one shared cached
                                     brush per dark/light look), date header (configurable
-                                    action label), actions, search, message
+                                    action label and optional home-only long press), actions,
+                                    search, message
     HomeScreen.kt                   home layout, measured header slot/choice, guarded
-                                    header tap to all apps, swipe up / long-press empty space
+                                    header tap to all apps, header long press to Options
+                                    (same timeout/haptic/action path as empty space),
+                                    swipe up / long-press empty space
     HomeHeader.kt                   TextMeasurer header selection, digital/words/analog
                                     clock, fixed Words/Digital reserved heights, empty-
                                     hint height, full/short/week/month calendar, single semantics
@@ -782,23 +833,24 @@ app/src/main/java/app/paper/launcher/
                                     search focus when opening an app menu from a row
                                     (grouping supplied synchronously by the ViewModel;
                                     unchanged offscreen `DstIn` mask layer)
-    AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
+    AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading,
+                                    scrub cancellation when All apps is left / inactive
     Overlays.kt                     context menu (IME-padded keyboard-safe bottom sheet),
                                     home options panel (RoleManager top row,
                                     CLOCK/CALENDAR option rows, ActivityResult launcher),
                                     favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 209 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 218 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (209 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (218 tests per
 variant, JUnit 4):
 
-- `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
-  includes weekday and month-day.
+- `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
+  includes weekday and month-day, home header long-click action label "Options".
 - `OverlayInsetsTest` (2): keyboard-visible IME inset replaces navigation-bar bottom
   inset, keyboard-hidden keeps navigation-bar inset and clamps negative values.
 - `TimeWordsTest` (3): noon/midnight, quarter/half/past/to wording including 9:40 and
@@ -809,23 +861,26 @@ variant, JUnit 4):
 - `HomeCompactHeaderHeightTest` (2): requiredFavoritesHeightDp from compact/normal
   HomeCompactLayout/HomeMetrics values, zero favorites, and empty-favorites hint height
   included when there are no favorites.
-- `HeaderFormattingTest` (8): Digital `Hm`/`hm` skeletons by 12/24-hour with all day-period
+- `HeaderFormattingTest` (9): Digital `Hm`/`hm` skeletons by 12/24-hour with all day-period
   markers a/b/B and adjoining spaces stripped (quoting preserved, no hardcoded fallback),
   Short date best-pattern skeleton order/names (US/GB French), Words fallback to Digital
   outside English, spoken time, 12h TalkBack AM/PM while visible clock omits it, fixed
-  Digital reserve samples covering all hours, default header predicate.
-- `CalendarGridTest` (5): locale first day (US Sunday/GB Monday) and narrow weekday
+  Digital reserve samples covering all hours and every Arabic-Indic/Persian/Thai locale
+  digit, default header predicate, locale decimal digits on visible time and short date.
+- `CalendarGridTest` (6): locale first day (US Sunday/GB Monday) and narrow weekday
   labels, week row starting on locale first day with today marked, August 2026 six-week
-  month grid, leap February 2024 29 days, localized month names.
+  month grid, leap February 2024 29 days, localized month names, locale decimal digits on
+  week/month day numbers with Latin digits unchanged.
 - `HeaderLayoutPolicyTest` (5): fallback order Month→Week→Short then Analog/Words→Digital,
   first fitting candidate / smallest fallback, measured height composition constants,
   minute tick active only when resumed + home visible + clock shown, next-minute delay
   landing on the minute boundary (rounding up, wake margin).
 - `HeaderTapGuardTest` (2): first/after-guard taps allowed, guard at least the 160 ms
   transition, fast repeated taps blocked in either direction, conservative negative delta.
-- `AllAppsAndPickerSyncTest` (3): picker filters precomputed keys for current query only,
+- `AllAppsAndPickerSyncTest` (4): picker filters precomputed keys for current query only,
   all-apps grouping always matches current query with no stale sections, live valid letter
-  selection is not overwritten by a load.
+  selection is not overwritten by a load, computed grouping reused only while its query
+  still matches (changed query/blank rebuilds).
 - `FavoriteMergeTest` (3): merge refreshed labels/system flags by key while preserving
   user edits/order/added/removed entries, unchanged merge returns same instance, sync
   keyed-map reconcile after remove-then-add respects six limit immediately.
@@ -833,6 +888,9 @@ variant, JUnit 4):
   transitions (show on cancel while not default, survive observed-not-default, clear on
   default), granted/cancelled outcomes, cancelled never falls back automatically while
   unavailable role falls back in Home settings → app details → message order.
+- `SettingsIntentPolicyTest` (1): only a resolved activity belonging to a system app is
+  started explicitly; non-system, missing or blank target components fall through to the
+  quiet fallback.
 - `AppLoadReducerTest` (7): equal state does not rewrite favorites, changed label /
   system flag / suspended flag with the same keys are distinct states, defaults only seed
   on readable uninitialized stores, reconcile hides missing/suspended/overflow without
@@ -863,15 +921,18 @@ variant, JUnit 4):
 - `BundledFontTest` (4): static TTF `OS/2` weight classes, absence of variation tables,
   distinct glyph advance widths per weight/italic, static `PaperTheme` mapping, bundled
   OFL texts.
-- `DateFormattingTest` (6): weekday/month formatting, timezone crossing midnight, date
+- `DateFormattingTest` (8): weekday/month formatting, timezone crossing midnight, date
   boundary at midnight, rounded-up next-midnight delay (including sub-millisecond
-  remainders), locale, leap day.
+  remainders), locale, platform best-pattern order (US unchanged, en-GB "27 December",
+  vi-VN "27 tháng 12"), locale decimal digits (ar-EG/fa-IR/th-TH-u-nu-thai with Latin
+  locales unchanged), leap day.
 - `DefaultFavoritesTest` (11): Pixel-like defaults, resolved role/intent/category hints win
   over static names, hints beat static matches, never uninstalled, zero matches valid,
   missing categories, localized equivalents, ignores work profile/own package, no
   duplicates, never over six, and matching/ordering uses the precomputed AppEntry keys.
-- `EdgeScrubControllerTest` (2): down/move/up changes only on letter change, cancel ends
-  without change and the next scrub works fresh.
+- `EdgeScrubControllerTest` (3): down/move/up changes only on letter change, cancel ends
+  without change and the next scrub works fresh, leaving All apps (active predicate false)
+  stops the scrub before any letter and starts fresh next time.
 - `EdgeStripGeometryTest` (2): touch area and full exclusion rect are identical,
   clamped fallback shares left/right/bottom and stays inside touch and is clamped to touch
   height, end inset shifts both.
@@ -909,7 +970,8 @@ variant, JUnit 4):
   returns true, failure followed by a good save retries on next call, save exception then
   later save works, clamp at 12 and keep hidden entries, drops negative user ids, edit
   sequence persists across instances.
-- `HomeGesturesTest` (4): favorites scroll enabled only for known positive overflow, edge
+- `HomeGesturesTest` (5): header tap maps to All apps and long press maps to Options with
+  right-edge zone priority, favorites scroll enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
   overflow padding reserving the bottom inset outside the scroll viewport plus top gap.
@@ -1037,6 +1099,18 @@ the Pixel 7 in the later device step:
   visible and tappable at 320×457 and 411×915, closing menu returns to same filtered list
   without reopening keyboard, Back closes menu then search/all-apps, and picker/replace
   and uninstall paths show no keyboard-covered controls.
+- Home-header long press on device: every clock/calendar kind and default Full date opens
+  Options with empty-space timeout/haptic/action, normal tap opens All apps, long-press
+  release does not also open All apps, TalkBack exposes long-click "Options", resting
+  pixels unchanged, right-edge A-Z scrub wins where it overlaps, All-apps header remains
+  tap-only, and a scrub left by a date tap stops immediately with no haptic/scroll request.
+- Locale formatting on device: en-US Full date pixel-identical to v1 on home/All apps and
+  TalkBack, en-GB "27 December", vi-VN "27 tháng 12", locale digits for ar-EG/fa-IR/
+  th-TH-u-nu-thai in Digital/Short/Full dates and Week/Month day numbers while reserved
+  header heights still fit and Latin-digit locales are unchanged.
+- Explicit settings fallbacks on device: HOME_SETTINGS/APPLICATION_DETAILS_SETTINGS resolve
+  through the added `<queries>` to system Settings and open explicitly, and a hypothetical
+  non-system resolver falls through to the quiet "Couldn't open settings" message.
 
 ## Optional ideas (not built in v1)
 

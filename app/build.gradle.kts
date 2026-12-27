@@ -1,11 +1,31 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val ALLOW_UNSIGNED_RELEASE_PROPERTY = "paper.allowUnsignedRelease"
+val allowUnsignedRelease = project.findProperty(ALLOW_UNSIGNED_RELEASE_PROPERTY)
+    ?.toString()
+    ?.trim()
+    ?.equals("true", ignoreCase = true) == true
+
+fun hasLoosePosixPermissions(file: File): Boolean? = try {
+    val permissions = Files.getPosixFilePermissions(file.canonicalFile.toPath())
+    permissions.any { permission ->
+        permission == PosixFilePermission.GROUP_READ ||
+            permission == PosixFilePermission.GROUP_WRITE ||
+            permission == PosixFilePermission.OTHERS_READ ||
+            permission == PosixFilePermission.OTHERS_WRITE
+    }
+} catch (_: UnsupportedOperationException) {
+    null
 }
 
 data class ReleaseSigning(
@@ -31,7 +51,17 @@ fun resolveReleaseSigning(): SigningResolution {
     val raw = when {
         propertyConfigured -> propertyValue.orEmpty()
         envValue != null -> envValue
-        else -> return SigningResolution(null, null)
+        else -> {
+            if (allowUnsignedRelease) {
+                return SigningResolution(null, null)
+            }
+            return SigningResolution(
+                null,
+                "Release signing is not configured. Provide the paperSigningProperties " +
+                    "Gradle property or PAPER_SIGNING_PROPERTIES environment variable, or " +
+                    "pass -P$ALLOW_UNSIGNED_RELEASE_PROPERTY=true to opt in to an unsigned release.",
+            )
+        }
     }
     val sourceName = if (propertyConfigured) {
         "Gradle property paperSigningProperties"
@@ -51,6 +81,13 @@ fun resolveReleaseSigning(): SigningResolution {
             return SigningResolution(
                 null,
                 "Release signing properties file named by $sourceName must be outside the repository.",
+            )
+        }
+        if (hasLoosePosixPermissions(file) == true) {
+            return SigningResolution(
+                null,
+                "Release signing properties file named by $sourceName is readable or writable " +
+                    "by group or others; POSIX permissions must be owner-only.",
             )
         }
         val properties = Properties()
@@ -78,6 +115,19 @@ fun resolveReleaseSigning(): SigningResolution {
             return SigningResolution(
                 null,
                 "Release signing keystore (storeFile) named by $sourceName is missing.",
+            )
+        }
+        if (storeFile.canonicalFile.toPath().startsWith(root)) {
+            return SigningResolution(
+                null,
+                "Release signing keystore (storeFile) named by $sourceName must be outside the repository.",
+            )
+        }
+        if (hasLoosePosixPermissions(storeFile) == true) {
+            return SigningResolution(
+                null,
+                "Release signing keystore (storeFile) named by $sourceName is readable or " +
+                    "writable by group or others; POSIX permissions must be owner-only.",
             )
         }
         SigningResolution(
@@ -148,14 +198,18 @@ android {
     }
 }
 
+val validateReleaseSigning = tasks.register("validateReleaseSigning") {
+    doLast {
+        signingProblem?.let { message -> throw GradleException(message) }
+    }
+}
+
 tasks.matching {
     it.name == "packageRelease" ||
         it.name == "bundleRelease" ||
         it.name == "packageReleaseBundle"
 }.configureEach {
-    doFirst {
-        signingProblem?.let { message -> throw GradleException(message) }
-    }
+    dependsOn(validateReleaseSigning)
 }
 
 kotlin {

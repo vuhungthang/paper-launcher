@@ -18,7 +18,12 @@ local.properties
 # Keystores and secrets
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.bks
+*.jceks
 keystore.properties
+signing.properties
 *.pem
 *.key
 
