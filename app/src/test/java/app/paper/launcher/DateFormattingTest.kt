@@ -148,10 +148,18 @@ class ContrastTest {
     @Test
     fun secondaryTextAt72PercentStillMeets45() {
         val secondary = 0.72f
-        assertTrue(Contrast.ratio(Contrast.composite(paperLightInk, paperLightBg, secondary), paperLightBg) >= 4.5)
-        assertTrue(Contrast.ratio(Contrast.composite(paperDarkInk, paperDarkBg, secondary), paperDarkBg) >= 4.5)
-        assertTrue(Contrast.ratio(Contrast.composite(monoBlack, monoWhite, secondary), monoWhite) >= 4.5)
-        assertTrue(Contrast.ratio(Contrast.composite(monoWhite, monoBlack, secondary), monoBlack) >= 4.5)
+        val paperLightRatio = Contrast.ratio(Contrast.composite(paperLightInk, paperLightBg, secondary), paperLightBg)
+        val paperDarkRatio = Contrast.ratio(Contrast.composite(paperDarkInk, paperDarkBg, secondary), paperDarkBg)
+        val monoWhiteRatio = Contrast.ratio(Contrast.composite(monoBlack, monoWhite, secondary), monoWhite)
+        val monoBlackRatio = Contrast.ratio(Contrast.composite(monoWhite, monoBlack, secondary), monoBlack)
+        assertTrue(paperLightRatio >= 4.5)
+        assertTrue(paperDarkRatio >= 4.5)
+        assertTrue(monoWhiteRatio >= 4.5)
+        assertTrue(monoBlackRatio >= 4.5)
+        assertEquals(5.42, paperLightRatio, 0.02)
+        assertEquals(8.01, paperDarkRatio, 0.02)
+        assertEquals(9.29, monoWhiteRatio, 0.02)
+        assertEquals(10.59, monoBlackRatio, 0.02)
     }
 
     @Test

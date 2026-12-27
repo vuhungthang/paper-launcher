@@ -6,6 +6,7 @@ import java.time.temporal.ChronoUnit
 
 object HeaderMetrics {
     const val CLOCK_CALENDAR_GAP_DP = 8f
+    const val ANALOG_CALENDAR_GAP_DP = 16f
     const val MARK_TOP_GAP_DP = 19.8f
     const val MARK_HEIGHT_DP = 16.8f
     const val ANALOG_SIZE_DP = 52f
@@ -13,6 +14,10 @@ object HeaderMetrics {
     const val MONTH_TITLE_GAP_DP = 4f
     const val MONTH_WEEKDAY_GAP_DP = 4f
     const val MONTH_ROW_GAP_DP = 2f
+    const val MONTH_ROW_VERTICAL_PADDING_DP = 2f
+    const val TODAY_MARK_GAP_DP = 2f
+    const val TODAY_MARK_HEIGHT_DP = 1.2f
+    const val TODAY_MARK_WIDTH_FRACTION = 0.32f
     const val FAVORITES_EPSILON_DP = 0.001f
 }
 
@@ -63,12 +68,19 @@ object HeaderLayoutPolicy {
         CalendarStyle.SHORT -> shortDateHeightDp
         CalendarStyle.WEEK -> weekLabelHeightDp +
             HeaderMetrics.WEEK_ROW_GAP_DP +
-            weekDayHeightDp
+            weekDayHeightDp +
+            HeaderMetrics.TODAY_MARK_GAP_DP +
+            HeaderMetrics.TODAY_MARK_HEIGHT_DP
         CalendarStyle.MONTH -> monthTitleHeightDp +
             HeaderMetrics.MONTH_TITLE_GAP_DP +
             monthWeekdayHeightDp +
             HeaderMetrics.MONTH_WEEKDAY_GAP_DP +
-            monthWeekCount * monthDayHeightDp +
+            monthWeekCount * (
+                monthDayHeightDp +
+                    HeaderMetrics.TODAY_MARK_GAP_DP +
+                    HeaderMetrics.TODAY_MARK_HEIGHT_DP +
+                    2f * HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP
+                ) +
             (monthWeekCount - 1).coerceAtLeast(0) * HeaderMetrics.MONTH_ROW_GAP_DP
     }
 
@@ -81,7 +93,12 @@ object HeaderLayoutPolicy {
     ): Float {
         var height = calendarHeightDp
         if (clock != ClockStyle.NONE) {
-            height += HeaderMetrics.CLOCK_CALENDAR_GAP_DP + clockHeightDp
+            val gap = if (clock == ClockStyle.ANALOG) {
+                HeaderMetrics.ANALOG_CALENDAR_GAP_DP
+            } else {
+                HeaderMetrics.CLOCK_CALENDAR_GAP_DP
+            }
+            height += gap + clockHeightDp
         }
         if (showMark) {
             height += HeaderMetrics.MARK_TOP_GAP_DP + HeaderMetrics.MARK_HEIGHT_DP

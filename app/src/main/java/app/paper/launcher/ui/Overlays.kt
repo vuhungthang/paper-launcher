@@ -186,10 +186,10 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         SectionLabel("Clock", look)
         OptionGroup(
             options = listOf(
-                "None" to (vm.clockStyle == ClockStyle.NONE),
-                "Digital" to (vm.clockStyle == ClockStyle.DIGITAL),
-                "Words" to (vm.clockStyle == ClockStyle.WORDS),
-                "Analog" to (vm.clockStyle == ClockStyle.ANALOG),
+                ChoiceOption("None", "None", vm.clockStyle == ClockStyle.NONE),
+                ChoiceOption("Digital", "Digital", vm.clockStyle == ClockStyle.DIGITAL),
+                ChoiceOption("Words", "Words", vm.clockStyle == ClockStyle.WORDS),
+                ChoiceOption("Analog", "Analog", vm.clockStyle == ClockStyle.ANALOG),
             ),
             look = look,
             onSelect = { index -> vm.updateClockStyle(ClockStyle.entries[index]) },
@@ -198,10 +198,10 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         SectionLabel("Calendar", look)
         OptionGroup(
             options = listOf(
-                "Full date" to (vm.calendarStyle == CalendarStyle.FULL),
-                "Short date" to (vm.calendarStyle == CalendarStyle.SHORT),
-                "Week" to (vm.calendarStyle == CalendarStyle.WEEK),
-                "Month" to (vm.calendarStyle == CalendarStyle.MONTH),
+                ChoiceOption("Full", "Full date", vm.calendarStyle == CalendarStyle.FULL),
+                ChoiceOption("Short", "Short date", vm.calendarStyle == CalendarStyle.SHORT),
+                ChoiceOption("Week", "Week", vm.calendarStyle == CalendarStyle.WEEK),
+                ChoiceOption("Month", "Month", vm.calendarStyle == CalendarStyle.MONTH),
             ),
             look = look,
             onSelect = { index -> vm.updateCalendarStyle(CalendarStyle.entries[index]) },
@@ -245,10 +245,16 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
     }
 }
 
+private data class ChoiceOption(
+    val label: String,
+    val description: String,
+    val selected: Boolean,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionGroup(
-    options: List<Pair<String, Boolean>>,
+    options: List<ChoiceOption>,
     look: PaperLook,
     onSelect: (Int) -> Unit,
 ) {
@@ -257,8 +263,13 @@ private fun OptionGroup(
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        options.forEachIndexed { index, (label, selected) ->
-            StyleOption(label, selected, look) { onSelect(index) }
+        options.forEachIndexed { index, option ->
+            StyleOption(
+                label = option.label,
+                selected = option.selected,
+                look = look,
+                description = option.description,
+            ) { onSelect(index) }
         }
     }
 }
@@ -276,6 +287,7 @@ private fun StyleOption(
     label: String,
     selected: Boolean,
     look: PaperLook,
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -290,7 +302,7 @@ private fun StyleOption(
                 role = Role.RadioButton,
                 onClick = onClick,
             )
-            .semantics { contentDescription = label }
+            .semantics { contentDescription = description ?: label }
             .padding(top = 10.dp, bottom = 10.dp, end = 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

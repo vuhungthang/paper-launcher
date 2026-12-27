@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -21,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -34,6 +39,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.CalendarGrid
@@ -76,24 +82,50 @@ private fun shortDateStyle(look: PaperLook, compact: Boolean): TextStyle =
     PaperType.dateItalic(look, if (compact) 24.0f else 29.0f)
 
 private fun weekLabelStyle(look: PaperLook, compact: Boolean): TextStyle =
-    PaperType.app(look, if (compact) 10.5f else 11.4f).copy(textAlign = TextAlign.Center)
+    PaperType.app(look, if (compact) 10.5f else 11.4f).copy(
+        color = look.ink.copy(alpha = PaperLooks.secondaryInkAlpha),
+        fontWeight = FontWeight(400),
+        textAlign = TextAlign.Start,
+    )
 
 private fun weekDayStyle(look: PaperLook, compact: Boolean, today: Boolean): TextStyle {
-    val base = PaperType.app(look, if (compact) 15.0f else 16.0f)
-    return (if (today) base.copy(fontWeight = FontWeight(600)) else base)
-        .copy(textAlign = TextAlign.Center)
+    val base = PaperType.app(look, if (compact) 15.0f else 16.0f).copy(
+        fontFeatureSettings = "tnum",
+        textAlign = TextAlign.Start,
+    )
+    return if (today) {
+        base.copy(color = look.ink, fontWeight = FontWeight(600))
+    } else {
+        base.copy(
+            color = look.ink.copy(alpha = PaperLooks.secondaryInkAlpha),
+            fontWeight = FontWeight(400),
+        )
+    }
 }
 
 private fun monthTitleStyle(look: PaperLook, compact: Boolean): TextStyle =
     PaperType.dateItalic(look, if (compact) 18.0f else 20.6f)
 
 private fun monthWeekdayStyle(look: PaperLook, compact: Boolean): TextStyle =
-    PaperType.app(look, if (compact) 9.9f else 10.5f).copy(textAlign = TextAlign.Center)
+    PaperType.app(look, if (compact) 9.9f else 10.5f).copy(
+        color = look.ink.copy(alpha = PaperLooks.secondaryInkAlpha),
+        fontWeight = FontWeight(400),
+        textAlign = TextAlign.Start,
+    )
 
 private fun monthDayStyle(look: PaperLook, compact: Boolean, today: Boolean): TextStyle {
-    val base = PaperType.app(look, if (compact) 12.5f else 13.5f)
-    return (if (today) base.copy(fontWeight = FontWeight(600)) else base)
-        .copy(textAlign = TextAlign.Center)
+    val base = PaperType.app(look, if (compact) 12.5f else 13.5f).copy(
+        fontFeatureSettings = "tnum",
+        textAlign = TextAlign.Start,
+    )
+    return if (today) {
+        base.copy(color = look.ink, fontWeight = FontWeight(600))
+    } else {
+        base.copy(
+            color = look.ink.copy(alpha = PaperLooks.secondaryInkAlpha),
+            fontWeight = FontWeight(400),
+        )
+    }
 }
 
 private fun measureTextHeightDp(
@@ -233,7 +265,7 @@ internal fun rememberHomeHeaderState(
                 ) + HeaderMetrics.WEEK_ROW_GAP_DP + measureTextHeightDp(
                     textMeasurer, density, cell.dayLabel,
                     weekDayStyle(look, compact, today = false), cellWidthPx,
-                )
+                ) + HeaderMetrics.TODAY_MARK_GAP_DP + HeaderMetrics.TODAY_MARK_HEIGHT_DP
             }
         } else {
             0f
@@ -251,9 +283,11 @@ internal fun rememberHomeHeaderState(
             }
             val dayStyle = monthDayStyle(look, compact, today = false)
             val weekHeights = monthGrid.weeks.map { week ->
-                week.mapNotNull { it.label }.maxOfOrNull { label ->
+                val maxDay = week.mapNotNull { it.label }.maxOfOrNull { label ->
                     measureTextHeightDp(textMeasurer, density, label, dayStyle, cellWidthPx)
                 } ?: 0f
+                maxDay + HeaderMetrics.TODAY_MARK_GAP_DP + HeaderMetrics.TODAY_MARK_HEIGHT_DP +
+                    2f * HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP
             }
             title + HeaderMetrics.MONTH_TITLE_GAP_DP +
                 weekday + HeaderMetrics.MONTH_WEEKDAY_GAP_DP +
@@ -374,7 +408,12 @@ internal fun HomeHeader(
                     look = look,
                     compact = compact,
                 )
-                Spacer(Modifier.height(HeaderMetrics.CLOCK_CALENDAR_GAP_DP.dp))
+                val clockCalendarGap = if (state.choice.clock == ClockStyle.ANALOG) {
+                    HeaderMetrics.ANALOG_CALENDAR_GAP_DP
+                } else {
+                    HeaderMetrics.CLOCK_CALENDAR_GAP_DP
+                }
+                Spacer(Modifier.height(clockCalendarGap.dp))
             }
             HomeCalendar(
                 calendar = state.choice.calendar,
@@ -421,14 +460,15 @@ private fun HomeClock(
 @Composable
 private fun AnalogClock(time: LocalTime, look: PaperLook) {
     Canvas(Modifier.size(HeaderMetrics.ANALOG_SIZE_DP.dp)) {
-        val strokeWidth = 1.1.dp.toPx()
+        val ringWidth = 1.1.dp.toPx()
+        val handWidth = 1.5.dp.toPx()
         val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension / 2f - strokeWidth / 2f
+        val radius = size.minDimension / 2f - ringWidth / 2f
         drawCircle(
             color = look.ink,
             radius = radius,
             center = center,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+            style = Stroke(width = ringWidth, cap = StrokeCap.Round),
         )
         val hourAngle = Math.toRadians((((time.hour % 12) * 30f) + time.minute * 0.5f - 90f).toDouble())
         val minuteAngle = Math.toRadians((time.minute * 6f - 90f).toDouble())
@@ -439,15 +479,15 @@ private fun AnalogClock(time: LocalTime, look: PaperLook) {
         drawLine(
             color = look.ink,
             start = center,
-            end = hand(hourAngle, 0.46f),
-            strokeWidth = strokeWidth,
+            end = hand(hourAngle, 0.55f),
+            strokeWidth = handWidth,
             cap = StrokeCap.Round,
         )
         drawLine(
             color = look.ink,
             start = center,
-            end = hand(minuteAngle, 0.72f),
-            strokeWidth = strokeWidth,
+            end = hand(minuteAngle, 0.80f),
+            strokeWidth = handWidth,
             cap = StrokeCap.Round,
         )
         drawCircle(color = look.ink, radius = 1.6.dp.toPx(), center = center)
@@ -488,7 +528,7 @@ private fun WeekRowContent(row: WeekRow, look: PaperLook, compact: Boolean) {
         row.days.forEach { cell ->
             Column(
                 modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
             ) {
                 BasicText(
                     text = cell.label,
@@ -496,12 +536,12 @@ private fun WeekRowContent(row: WeekRow, look: PaperLook, compact: Boolean) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(HeaderMetrics.WEEK_ROW_GAP_DP.dp))
-                BasicText(
+                DayNumberText(
                     text = cell.dayLabel,
                     style = weekDayStyle(look, compact, cell.isToday),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (cell.isToday) Modifier.todayUnderline(look) else Modifier),
+                    today = cell.isToday,
+                    look = look,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -529,19 +569,23 @@ private fun MonthGridContent(grid: MonthGrid, look: PaperLook, compact: Boolean)
         if (weekIndex > 0) {
             Spacer(Modifier.height(HeaderMetrics.MONTH_ROW_GAP_DP.dp))
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP.dp),
+        ) {
             week.forEach { cell ->
-                Box(
+                Column(
                     modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.Start,
                 ) {
                     if (cell.label != null) {
-                        BasicText(
+                        DayNumberText(
                             text = cell.label,
                             style = monthDayStyle(look, compact, cell.isToday),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(if (cell.isToday) Modifier.todayUnderline(look) else Modifier),
+                            today = cell.isToday,
+                            look = look,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -550,14 +594,44 @@ private fun MonthGridContent(grid: MonthGrid, look: PaperLook, compact: Boolean)
     }
 }
 
-private fun Modifier.todayUnderline(look: PaperLook): Modifier = drawBehind {
-    val stroke = 1.2.dp.toPx()
-    val y = (size.height - stroke * 1.5f).coerceAtLeast(stroke)
-    drawLine(
-        color = look.accent,
-        start = Offset(size.width * 0.34f, y),
-        end = Offset(size.width * 0.66f, y),
-        strokeWidth = stroke,
-        cap = StrokeCap.Round,
-    )
+@Composable
+private fun DayNumberText(
+    text: String,
+    style: TextStyle,
+    today: Boolean,
+    look: PaperLook,
+    modifier: Modifier = Modifier,
+) {
+    var baseline by remember { mutableStateOf(0f) }
+    val layoutDirection = LocalLayoutDirection.current
+    Box(
+        modifier = modifier
+            .drawBehind {
+                if (!today) return@drawBehind
+                val stroke = HeaderMetrics.TODAY_MARK_HEIGHT_DP.dp.toPx()
+                val y = baseline +
+                    HeaderMetrics.TODAY_MARK_GAP_DP.dp.toPx() +
+                    stroke / 2f
+                val lineWidth = size.width * HeaderMetrics.TODAY_MARK_WIDTH_FRACTION
+                val startX = if (layoutDirection == LayoutDirection.Rtl) size.width - lineWidth else 0f
+                val inset = stroke / 2f
+                drawLine(
+                    color = look.accent,
+                    start = Offset(startX + inset, y),
+                    end = Offset(startX + lineWidth - inset, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
+            }
+            .padding(
+                bottom = (HeaderMetrics.TODAY_MARK_GAP_DP + HeaderMetrics.TODAY_MARK_HEIGHT_DP).dp,
+            ),
+    ) {
+        BasicText(
+            text = text,
+            style = style,
+            onTextLayout = { baseline = it.firstBaseline },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }

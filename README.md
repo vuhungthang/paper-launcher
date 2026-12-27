@@ -196,7 +196,8 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   context-menu sheet (the sheet's draw is offset to its root position so the pattern lines
   up with no seam). Absent in Mono: backgrounds stay exactly `#FFFFFF` / `#000000`.
 - Body text contrast (WCAG): 12.51:1 Paper light, 14.58:1 Paper dark, 21:1 B/W; secondary
-  text uses 72% ink (≥5.1:1 in all four looks, covered by `ContrastTest`). The dark amber
+  text uses 72% ink: 5.42:1 Paper light, 8.01:1 Paper dark, 9.29:1 Mono white, 10.59:1
+  Mono black (covered by `ContrastTest`). The dark amber
   accent is 6.79:1. Unselected alphabet letters and faded neighbour rows keep the design's
   lower opacities as non-body scrubber chrome; the selected letter is full opacity (or
   accent).
@@ -224,15 +225,22 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    follows the system 12/24-hour setting via `DateFormat.is24HourFormat`, skeleton `Hm`
    / `hm` with all unquoted day-period markers `a`/`b`/`B` and adjoining spaces stripped
    before formatting, with no hardcoded fallback pattern), Words (time in English words),
-   Analog (a small 52 dp thin-line Canvas face in ink with hour/minute hands, no
-   numerals); **CALENDAR** —
+   Analog (a small 52 dp thin-line Canvas face in ink: 1.1 dp round-capped ring,
+   antialiased 1.5 dp round-capped hands at 55% hour / 80% minute radius, no
+   numerals; 16 dp gap to the calendar line below); **CALENDAR** —
    Full date (default, existing code), Short date (one line from
    `DateFormat.getBestDateTimePattern(locale, "EEEMMMd")`), Week (locale first day, row of
    seven narrow weekday names + day numbers with today marked), Month (locale first day and
-   month/weekday names, 4–6 week grid with today marked). Any clock combines with any
+   month/weekday names, 4–6 week grid with today marked). Week and Month cell content is
+   start-aligned (mirrored for RTL) in all columns with tabular-figure numerals so the
+   first column lines up with the clock/month-name/favorites text margin; non-today days
+   and all weekday letters are regular 400 weight in the existing 72% secondary ink, while
+   today stays full ink, 600 weight, with an underline 2 dp below the numeral; month rows
+   reserve the underline slot plus 2 dp vertical padding each side for a little more row
+   height. Any clock combines with any
    calendar using the existing Inter/Newsreader fonts, ink/accent colours and spacing:
    no cards, borders, icons, new colours, calendar events, `READ_CALENDAR` or permissions.
-   Today is marked by weight 600 plus a small accent mark, never colour alone. Words is
+   Today is marked by weight 600 plus a small accent underline, never colour alone. Words is
    English-only (`locale.language == "en"`); other locales fall back to Digital. Exact
    Words rule: `00:00` = "midnight", `12:00` = "noon"; at minute 0 = "<hour> o'clock";
    15 = "quarter past <hour>"; 30 = "half past <hour>"; 45 = "quarter to <next hour>";
@@ -395,8 +403,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    via `RoleManager` with the settings fallbacks described above; absent when default);
    the Mono/Paper switch (one selectable control group; applies immediately and is
    persisted with `commit()` off the main thread); two quiet option rows below Style for
-   **CLOCK** (None / Digital / Words / Analog) and **CALENDAR** (Full date / Short date /
-   Week / Month), in the same quiet selected/unselected text style as Mono/Paper and
+   **CLOCK** (None / Digital / Words / Analog) and **CALENDAR** (visible labels Full /
+   Short / Week / Month so the row fits on one line on a 411 dp phone, with TalkBack
+   descriptions Full date / Short date / Week / Month), in the same quiet
+   selected/unselected text style as Mono/Paper and
    persisted through the same preference store; the favorite editor (up/down reorder,
    Replace, Remove, Add with searchable app picker; hidden/overflow entries are labelled
    "Not shown" and can be removed; Add is offered only when fewer than six favorites are
@@ -981,8 +991,10 @@ the Pixel 7 in the later device step:
   height below one row) with keyboard-open zero bottom inset and no peek, practically
   never on a normal phone screen, so the unchanged offscreen `DstIn` layer is kept.
 - Home header choices on device: default None/Full date pixel identity, every clock ×
-  calendar combination in all four looks, Analog thin-line face, week/month grids with
-  today marked by weight + mark, TalkBack single header description (no per-cell nodes, no
+  calendar combination in all four looks, Analog thin-line face and 16 dp calendar gap,
+  start-aligned RTL-mirrored week/month columns with tabular numerals, secondary 72%
+  regular non-today text vs full-ink bold today with 2 dp underline gap and extra month
+  row height, TalkBack single header description (no per-cell nodes, no
   per-minute announcement), measured fallback in landscape/split/200% font keeping
   favorites reachable, stored choices surviving restart with unknown values falling back,
   minute-boundary updates and immediate reaction to time/time-zone/12-24-hour/date/locale
@@ -1001,6 +1013,11 @@ the Pixel 7 in the later device step:
   12-hour TalkBack AM/PM, no Digital height jump between minutes, empty-favorites hint
   height keeping header fallback correct, and ordered preference writes/startup race with
   rapid style/clock/calendar choices.
+- Visual polish checks on device: week/month left edge lines up with clock/month name/
+  favorites at 100% and 200% font and in RTL; tabular numerals keep columns straight;
+  today underline gap and row rhythm; Analog hand thickness/lengths and 16 dp gap;
+  Calendar row fits one line at 411 dp with explicit TalkBack labels; default header
+  remains pixel-identical.
 
 ## Optional ideas (not built in v1)
 

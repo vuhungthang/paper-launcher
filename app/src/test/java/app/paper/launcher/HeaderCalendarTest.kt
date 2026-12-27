@@ -442,6 +442,20 @@ class HeaderLayoutPolicyTest {
             0.001f,
         )
         assertEquals(
+            HeaderMetrics.ANALOG_CALENDAR_GAP_DP + HeaderMetrics.ANALOG_SIZE_DP + 60f,
+            HeaderLayoutPolicy.contentHeightDp(
+                clock = ClockStyle.ANALOG,
+                calendar = CalendarStyle.WEEK,
+                clockHeightDp = HeaderMetrics.ANALOG_SIZE_DP,
+                calendarHeightDp = 60f,
+                showMark = false,
+            ),
+            0.001f,
+        )
+        assertEquals(16f, HeaderMetrics.ANALOG_CALENDAR_GAP_DP, 0.001f)
+        assertEquals(2f, HeaderMetrics.TODAY_MARK_GAP_DP, 0.001f)
+        assertEquals(2f, HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP, 0.001f)
+        assertEquals(
             HeaderMetrics.ANALOG_SIZE_DP,
             HeaderLayoutPolicy.clockHeightDp(ClockStyle.ANALOG, digitalHeightDp = 30f, wordsHeightDp = 25f),
             0.001f,
@@ -449,9 +463,30 @@ class HeaderLayoutPolicyTest {
         assertEquals(
             20f + HeaderMetrics.MONTH_TITLE_GAP_DP +
                 12f + HeaderMetrics.MONTH_WEEKDAY_GAP_DP +
-                5 * 16f + 4 * HeaderMetrics.MONTH_ROW_GAP_DP,
+                5 * (
+                    16f + HeaderMetrics.TODAY_MARK_GAP_DP +
+                        HeaderMetrics.TODAY_MARK_HEIGHT_DP +
+                        2f * HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP
+                    ) +
+                4 * HeaderMetrics.MONTH_ROW_GAP_DP,
             HeaderLayoutPolicy.calendarHeightDp(
                 calendar = CalendarStyle.MONTH,
+                fullDateHeightDp = 80f,
+                shortDateHeightDp = 30f,
+                weekLabelHeightDp = 12f,
+                weekDayHeightDp = 16f,
+                monthTitleHeightDp = 20f,
+                monthWeekdayHeightDp = 12f,
+                monthDayHeightDp = 16f,
+                monthWeekCount = 5,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            12f + HeaderMetrics.WEEK_ROW_GAP_DP + 16f +
+                HeaderMetrics.TODAY_MARK_GAP_DP + HeaderMetrics.TODAY_MARK_HEIGHT_DP,
+            HeaderLayoutPolicy.calendarHeightDp(
+                calendar = CalendarStyle.WEEK,
                 fullDateHeightDp = 80f,
                 shortDateHeightDp = 30f,
                 weekLabelHeightDp = 12f,
