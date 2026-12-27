@@ -121,7 +121,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   list starts ~289.8 dp from the top on the reference screen plus 10 dp search-to-list gap
   on spacious heights; short heights use a pure `ListLayoutPolicy` that keeps the search
   field composed, visible and focused and gives up space in order: date header/title, gaps
-  and section headers, fades, then allows a partial result row. This covers landscape with
+  and section headers, fades, then allows a partial result row. The picker title stays on
+  one line with an ellipsis (matching the one-line header plan) while its full text remains
+  the accessibility description. This covers landscape with
   a 200 dp+ keyboard and 320 × 457 dp at 200% font; tiny heights scale or drop fades instead
   of drawing a transparent list, and no keyboard-height sweep removes search or alternates
   between states. The top/bottom fades are an offscreen `DstIn` alpha mask on the list content only,
@@ -314,7 +316,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     saved" message; they are never written over the unreadable store. Toggle success
     messages ("Added/Removed from favorites") appear only after the edit is accepted for
     saving, so the blocked warning is not replaced; add/remove/replace/reorder all share
-    that gate, while style uses its own SharedPreferences store. App-list keys are computed
+    that gate, while style uses its own SharedPreferences store. Failed saves propagate
+    the primary-write result back to the save worker, which shows the same "not saved"
+    warning (so a later failure overrides an earlier success); a failed backup alone after
+    a good primary write needs no warning, and the next edit retries without endless
+    retrying. App-list keys are computed
     once on the background load, sorted once, and filtered by key; app-list reloads catch
     errors and later reloads still work.
     Home composes immediately and shows saved favourites (up to six) as soon as the small
@@ -511,7 +517,9 @@ APK:
   `FavoritesLoadOutcome.Unreadable`: the ViewModel retries three times, leaves Home usable,
   writes nothing automatically and creates no defaults; a later successful read (resume or
   next start) restores the real favorites. Explicit edits in that state stay in memory
-  only and show a quiet message. When a partial primary has fewer readable favorites than
+  only and show a quiet message. `save` returns whether the primary write was accepted;
+  the save worker warns when it fails, ignores backup-only failure after a good primary,
+  and retries only on the next edit. When a partial primary has fewer readable favorites than
   a valid backup, the more complete backup is chosen and written to both; when the partial
   primary has at least as many, it wins and is written to both. Storage errors are caught;
   a valid clean empty primary is preferred over an old backup so removed favorites are not
@@ -571,12 +579,12 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 138 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 143 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (138 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (143 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -621,18 +629,21 @@ variant, JUnit 4):
   returns, unavailable/updating/suspended hidden not lost, at most six visible with
   overflow hidden then returning, confirmed full removal removes only that favorite, work
   serial matching, empty.
-- `FileFavoriteStorageTest` (2): capped file read accepts a bounded file (including exact
+- `FileFavoriteStorageTest` (4): capped file read accepts a bounded file (including exact
   64 KiB), rejects a file over 64 KiB and respects a smaller test cap; storage read states
-  distinguish missing, content, oversized and directory/unreadable.
-- `FavoritesRepositoryTest` (19): missing storage, save/load, wrong-type primary fallback +
+  distinguish missing, content, oversized and directory/unreadable; `writeFiles` returns
+  false with backup untouched on primary failure and returns true after a good primary
+  write even when backup fails.
+- `FavoritesRepositoryTest` (22): missing storage, save/load, wrong-type primary fallback +
   heal, truncated primary fallback, partial primary with a more complete backup prefers the
   backup and heals both, partial primary richer than backup keeps primary and heals backup,
   clean empty primary not overwritten, both damaged, missing primary, throwing read then
   later load works, both-unreadable retry/recovery without writes, primary unreadable with
   good backup read-only, primary valid with unreadable backup read-only, first start both
-  missing, corrupt primary with good backup heals, save exception then later save works,
-  clamp at 12 and keep hidden entries, drops negative user ids, edit sequence persists
-  across instances.
+  missing, corrupt primary with good backup heals, save primary failure returns false with
+  copies unchanged, backup failure after good primary returns true, failure followed by a
+  good save retries on next call, save exception then later save works, clamp at 12 and
+  keep hidden entries, drops negative user ids, edit sequence persists across instances.
 - `HomeGesturesTest` (4): favorites scroll enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
@@ -687,6 +698,9 @@ the Pixel 7 in the later device step:
 - First-load unreadable → later truly missing recovery creating defaults in-session, a
   deliberately emptied stored list staying empty, and blocked-add/remove/replace/reorder
   warning persistence versus toggle success messages on device.
+- Long picker "Replace …" titles ellipsizing on one line while TalkBack reads the full
+  title, and full-disk primary write failure surfacing the "not saved" warning after a
+  prior success (with backup-only failure staying silent).
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions including
   hidden-underlay semantics while overlays are open, 200% font scaling, rotation,
   small-screen and landscape/multi-window layouts, cutout insets.

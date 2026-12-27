@@ -480,8 +480,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             saveJob = viewModelScope.launch {
                 while (saveQueue.isNotEmpty()) {
                     val next = saveQueue.removeFirst()
-                    withContext(Dispatchers.IO) {
-                        runCatching { favoritesRepo.save(next) }
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { favoritesRepo.save(next) }.getOrDefault(false)
+                    }
+                    if (!saved) {
+                        showStorageUnavailableWarning()
                     }
                 }
             }

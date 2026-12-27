@@ -30,7 +30,7 @@ class FavoritesRepositoryTest {
         var writes = 0
         var throwOnRead = false
         var throwOnWrite = false
-        var writesBeforeFailure = 0
+        var failBackupWrite = false
 
         override fun readPrimary(): StorageRead {
             if (throwOnRead || unreadablePrimary) return StorageRead.Unreadable
@@ -42,17 +42,12 @@ class FavoritesRepositoryTest {
             return backup?.let { StorageRead.Content(it) } ?: StorageRead.Missing
         }
 
-        override fun write(text: String) {
-            if (throwOnWrite) {
-                if (writesBeforeFailure > 0) {
-                    writesBeforeFailure--
-                } else {
-                    throw IOException("disk full")
-                }
-            }
+        override fun write(text: String): Boolean {
+            if (throwOnWrite) return false
             writes++
             primary = text
-            backup = text
+            if (!failBackupWrite) backup = text
+            return true
         }
     }
 
@@ -236,13 +231,51 @@ class FavoritesRepositoryTest {
     fun save_exceptionDoesNotStopLaterSaves() {
         val storage = FakeStorage().apply { throwOnWrite = true }
         val repo = FavoritesRepository(storage)
-        repo.save(data)
+        assertFalse(repo.save(data))
         assertNull(storage.primary)
 
         storage.throwOnWrite = false
         val later = FavoritesData(true, listOf(Favorite("pkg.later", "Main", "Later", 0L)))
-        repo.save(later)
+        assertTrue(repo.save(later))
         assertEquals(later, repo.load())
+    }
+
+    @Test
+    fun save_primaryWriteFailureReturnsFalseWithoutChangingCopies() {
+        val storage = FakeStorage(primary = "old-primary", backup = "old-backup").apply {
+            throwOnWrite = true
+        }
+        val repo = FavoritesRepository(storage)
+        assertFalse(repo.save(data))
+        assertEquals("old-primary", storage.primary)
+        assertEquals("old-backup", storage.backup)
+        assertEquals(0, storage.writes)
+    }
+
+    @Test
+    fun save_backupWriteFailureAfterGoodPrimaryStillSucceeds() {
+        val storage = FakeStorage(primary = "old-primary", backup = "old-backup").apply {
+            failBackupWrite = true
+        }
+        val repo = FavoritesRepository(storage)
+        assertTrue(repo.save(data))
+        assertEquals(FavoritesCodec.encode(data), storage.primary)
+        assertEquals("old-backup", storage.backup)
+        assertEquals(1, storage.writes)
+    }
+
+    @Test
+    fun save_failureFollowedByGoodSaveTriesAgainWithoutEndlessRetry() {
+        val storage = FakeStorage().apply { throwOnWrite = true }
+        val repo = FavoritesRepository(storage)
+        assertFalse(repo.save(data))
+        assertEquals(0, storage.writes)
+        assertNull(storage.primary)
+
+        storage.throwOnWrite = false
+        assertTrue(repo.save(data))
+        assertEquals(1, storage.writes)
+        assertEquals(data, repo.load())
     }
 
     @Test
@@ -346,6 +379,41 @@ class FileFavoriteStorageTest {
             oversized.writeBytes(ByteArray(FileFavoriteStorage.MAX_SAVED_FILE_BYTES + 1) { 'a'.code.toByte() })
             assertEquals(StorageRead.Unreadable, FileFavoriteStorage.readStorage(oversized))
             assertEquals(StorageRead.Unreadable, FileFavoriteStorage.readStorage(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun writeFiles_primaryFailureReturnsFalseAndLeavesBackupUntouched() {
+        val dir = Files.createTempDirectory("paper-write-primary-fail").toFile()
+        try {
+            val primary = File(dir, "favorites.v1")
+            val backup = File(dir, "favorites.v1.bak")
+            backup.writeText("old-backup")
+            val primaryTempBlocker = File(dir, "favorites.v1.tmp").apply { mkdirs() }
+
+            assertFalse(FileFavoriteStorage.writeFiles(primary, backup, "new-primary"))
+            assertFalse(primary.exists())
+            assertEquals("old-backup", backup.readText())
+            assertTrue(primaryTempBlocker.isDirectory)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun writeFiles_backupFailureReturnsTrueAfterPrimaryWrite() {
+        val dir = Files.createTempDirectory("paper-write-backup-fail").toFile()
+        try {
+            val primary = File(dir, "favorites.v1")
+            val backup = File(dir, "favorites.v1.bak")
+            val backupTempBlocker = File(dir, "favorites.v1.bak.tmp").apply { mkdirs() }
+
+            assertTrue(FileFavoriteStorage.writeFiles(primary, backup, "new-primary"))
+            assertEquals("new-primary", primary.readText())
+            assertFalse(backup.exists())
+            assertTrue(backupTempBlocker.isDirectory)
         } finally {
             dir.deleteRecursively()
         }

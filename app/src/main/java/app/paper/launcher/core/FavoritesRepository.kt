@@ -9,7 +9,7 @@ sealed interface StorageRead {
 interface FavoritesStorage {
     fun readPrimary(): StorageRead
     fun readBackup(): StorageRead
-    fun write(text: String)
+    fun write(text: String): Boolean
 }
 
 sealed interface FavoritesLoadOutcome {
@@ -94,11 +94,11 @@ class FavoritesRepository(private val storage: FavoritesStorage) {
         runCatching { storage.write(FavoritesCodec.encode(data)) }
     }
 
-    fun save(data: FavoritesData) {
+    fun save(data: FavoritesData): Boolean {
         val clean = FavoritesData(
             initialized = data.initialized,
             favorites = data.favorites.filter { it.userSerial >= 0 }.take(FavoriteListOps.MAX_STORED),
         )
-        runCatching { storage.write(FavoritesCodec.encode(clean)) }
+        return runCatching { storage.write(FavoritesCodec.encode(clean)) }.getOrDefault(false)
     }
 }

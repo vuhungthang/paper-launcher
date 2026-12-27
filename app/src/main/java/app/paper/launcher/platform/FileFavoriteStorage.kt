@@ -17,35 +17,44 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
 
     override fun readBackup(): StorageRead = readStorageFile(backup)
 
-    override fun write(text: String) {
-        directory.mkdirs()
-        writeAtomic(primary, text)
-        writeAtomic(backup, text)
-    }
+    override fun write(text: String): Boolean = writeFiles(primary, backup, text)
 
     private fun readStorageFile(file: File): StorageRead = readStorage(file)
 
-    private fun writeAtomic(file: File, text: String) {
-        val temp = File(file.parentFile, file.name + ".tmp")
-        FileOutputStream(temp).use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
-            out.flush()
-            out.fd.sync()
-        }
-        try {
-            Files.move(
-                temp.toPath(),
-                file.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE,
-            )
-        } catch (_: Throwable) {
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
-    }
-
     companion object {
         const val MAX_SAVED_FILE_BYTES = 64 * 1024
+
+        fun writeFiles(primary: File, backup: File, text: String): Boolean {
+            val primaryWritten = try {
+                primary.parentFile?.mkdirs()
+                writeAtomicFile(primary, text)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (!primaryWritten) return false
+            runCatching { writeAtomicFile(backup, text) }
+            return true
+        }
+
+        private fun writeAtomicFile(file: File, text: String) {
+            val temp = File(file.parentFile, file.name + ".tmp")
+            FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Throwable) {
+                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
 
         fun readStorage(file: File, maxBytes: Int = MAX_SAVED_FILE_BYTES): StorageRead = try {
             when {

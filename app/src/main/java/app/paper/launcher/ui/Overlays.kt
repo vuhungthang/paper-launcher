@@ -40,8 +40,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.FavoriteListOps
@@ -351,7 +353,11 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                     BasicText(
                         text = title,
                         style = PaperType.app(look, 22f).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600)),
-                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clearAndSetSemantics { contentDescription = title },
                     )
                     TextAction("Cancel", look) { vm.closePicker() }
                 }
