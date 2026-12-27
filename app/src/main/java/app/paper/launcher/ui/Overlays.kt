@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AppAlphabet
 import app.paper.launcher.core.AppSearch
@@ -100,11 +102,12 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             .background(look.background)
             .consumePointerEvents()
             .imePadding()
+            .padding(top = insets.top)
             .verticalScroll(rememberScrollState())
             .padding(
                 start = 36.6.dp + insets.start,
                 end = 28.dp + insets.end,
-                top = insets.top + 20.dp,
+                top = 20.dp,
                 bottom = insets.bottom + 32.dp,
             ),
     ) {
@@ -195,6 +198,7 @@ private fun StyleOption(
                 role = Role.RadioButton,
                 onClick = onClick,
             )
+            .semantics { contentDescription = label }
             .padding(vertical = 10.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -364,6 +368,7 @@ private fun PickerRow(
                 onClickLabel = "Choose ${entry.displayLabel}",
                 onClick = onClick,
             )
+            .semantics { contentDescription = entry.displayLabel }
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

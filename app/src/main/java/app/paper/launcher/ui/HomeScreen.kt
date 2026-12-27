@@ -30,7 +30,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.DateLabels
+import app.paper.launcher.core.HomeGestures
 import app.paper.launcher.core.HomeMetrics
 import app.paper.launcher.model.AppEntry
 import kotlin.math.abs
@@ -51,6 +53,8 @@ fun HomeScreen(
         val endPad = 60.dp + insets.end
         val edgeZonePx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
         val swipeThresholdPx = with(density) { 46.dp.toPx() }
+        val favoritesScroll = rememberScrollState()
+        val favoritesScrollEnabled = HomeGestures.favoritesScrollEnabled(favoritesScroll.maxValue)
 
         Box(
             modifier = Modifier
@@ -74,7 +78,9 @@ fun HomeScreen(
                 .pointerInput(vm, edgeZonePx, swipeThresholdPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (down.position.x >= size.width - edgeZonePx) return@awaitEachGesture
+                        if (HomeGestures.isInEdgeZone(down.position.x, size.width, edgeZonePx)) {
+                            return@awaitEachGesture
+                        }
                         var totalDy = 0f
                         var passedSlop = false
                         try {
@@ -88,7 +94,7 @@ fun HomeScreen(
                                     passedSlop = true
                                 }
                                 if (passedSlop && totalDy < 0f) change.consume()
-                                if (totalDy <= -swipeThresholdPx) {
+                                if (HomeGestures.isSwipeUp(totalDy, swipeThresholdPx)) {
                                     vm.openAllApps()
                                     break
                                 }
@@ -105,22 +111,19 @@ fun HomeScreen(
                     compact = false,
                     showMark = true,
                     onClick = vm::openAllApps,
-                    modifier = Modifier
-                        .padding(start = startPad, end = endPad, top = topPad)
-                        .semantics {
-                            customActions = listOf(
-                                CustomAccessibilityAction("Home options") {
-                                    vm.openOptions()
-                                    true
-                                }
-                            )
-                        },
+                    actions = listOf(
+                        CustomAccessibilityAction("Home options") {
+                            vm.openOptions()
+                            true
+                        }
+                    ),
+                    modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(favoritesScroll, enabled = favoritesScrollEnabled)
                             .padding(
                                 start = startPad,
                                 end = endPad,
@@ -166,20 +169,10 @@ private fun FavoriteRow(
     onLongClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val description = if (isWork) "${entry.displayLabel}, work profile" else null
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = HomeMetrics.ROW_HEIGHT_DP.dp)
-            .semantics {
-                if (description != null) contentDescription = description
-                customActions = listOf(
-                    CustomAccessibilityAction("Options for ${entry.displayLabel}") {
-                        onLongClick()
-                        true
-                    }
-                )
-            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -189,6 +182,15 @@ private fun FavoriteRow(
                 onLongClick = onLongClick,
                 onClick = onClick,
             )
+            .semantics {
+                contentDescription = AccessibilityLabels.app(entry.displayLabel, isWork)
+                customActions = listOf(
+                    CustomAccessibilityAction("Options for ${entry.displayLabel}") {
+                        onLongClick()
+                        true
+                    }
+                )
+            }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

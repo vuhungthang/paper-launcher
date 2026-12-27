@@ -101,6 +101,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   bottom anchored in the thumb zone. On the 412 × 915.6 dp reference screen with a 24 dp
   bottom inset, six rows start at `915.6 − 24 − 28 − 6×50.3 = 561.8 dp` (`HomeMetrics`,
   covered by `HomeMetricsTest`); the edge-to-edge root counts the bottom inset exactly once.
+  The favorites column only enables vertical scrolling when its content actually overflows
+  (e.g. 200% font or 320 dp width); otherwise vertical swipes anywhere on the home
+  background reach the swipe-up detector and open all apps.
 - All-apps: compact date, quiet inline search, list rows 54.9 dp minimum / Inter 21.4 dp,
   list starts ~289.8 dp from the top on the reference screen; alphabet strip 44.2 dp wide,
   top 90 dp, height 735.6 dp on the reference screen, letters 11.4 dp (fixed-size controls,
@@ -203,8 +206,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    bottom 200 dp is what remains. The strip also accepts starts just inside the system
    back inset; Back on home is consumed; a cancelled scrub leaves the all-apps list open.
    Works with 3-button navigation (no edge Back gesture there; the full strip works).
-6. **All apps and search.** Swipe up on the home background opens all apps (the date block
-   is also an accessible "Open all apps" button). Search is an inline field below the
+6. **All apps and search.** Swipe up anywhere on the home background opens all apps (the
+   favorites column only consumes vertical drags when its content overflows; the date
+   block is also an accessible "Open all apps" button). Search is an inline field below the
    compact date; matching ignores case, accents, combining forms and extra whitespace
    (`TextNormalizer`), including digits and emoji. The list is the `LauncherApps` activity
    list for every profile returned by `LauncherApps.getProfiles()` (plus `<queries>`
@@ -268,18 +272,24 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     scrubs (`alphabetVisible` is cleared on resume), overlays stay usable and closable,
     and the old Compose view's gesture exclusion rects are cleared on dispose. At 200% font
     scaling text sizes scale, rows grow and wrap long names instead of truncating, home
-    favorites/all-apps/menus/panels/pickers all scroll, the alphabet strip caps its own size
-    to the available height, and compact heights reduce top spacing.
+    favorites/all-apps/menus/panels/pickers all scroll, the options panel reserves the
+    status-bar top inset outside its scroll viewport so scrolled content is clipped below
+    the status bar, the alphabet strip caps its own size to the available height, and
+    compact heights reduce top spacing.
 12. **Accessibility.** Minimum 48 dp touch targets throughout (favorite rows 50.3 dp,
     all-apps rows 54.9 dp, alphabet touch area 52 dp wide, search/clear/panel/picker/menu
-    actions ≥48 dp). TalkBack can open every app and favorite (rows are buttons with
-    "Open …" / "Options for …" labels and a custom "Options for …" action), reach all apps
-    without the edge gesture (date button opens all apps; "Open all apps" custom action on
-    the home node), open the home options panel via "Home options" custom actions (home
-    node and date button), and use long-press actions through `combinedClickable`'s
-    long-click action plus the custom options action. The decorative mark is a plain
-    Canvas with no semantics (skipped), and the visual alphabet strip is hidden from
-    accessibility while the list itself scrolls. Body text contrast is ≥4.5:1 in all looks.
+    actions ≥48 dp). Every clickable/actionable node carries its label/content description
+    and custom actions on the clickable semantics node itself (favorite/all-apps rows,
+    date button, text/menu/small actions, style choices, picker rows, search field and
+    clear button, scrim). TalkBack can open every app and favorite (rows are buttons with
+    "Open …" / "Options for …" labels and a custom "Options for …" action), hears the date
+    button as its weekday/month-day label, reaches all apps without the edge gesture (date
+    button opens all apps; "Open all apps" custom action on the home node), opens the home
+    options panel via "Home options" custom actions (home node and date button), and uses
+    long-press actions through `combinedClickable`'s long-click action plus the custom
+    options action. The decorative mark is a plain Canvas with no semantics (skipped), and
+    the visual alphabet strip is hidden from accessibility while the list itself scrolls.
+    Body text contrast is ≥4.5:1 in all looks.
 
 ## Edge alphabet and gesture navigation: exact working area
 
@@ -470,6 +480,8 @@ app/src/main/java/app/paper/launcher/
     FavoritesRepository.kt          primary/backup fallback + more-complete-copy healing
     FavoritesReconciler.kt          visible / hidden in place / confirmed full removal
     HomeMetrics.kt                  home reference metrics (561.6–561.8 dp as computed)
+    HomeGestures.kt                 favorites-overflow scroll policy + edge/swipe threshold
+    AccessibilityLabels.kt          row/date accessibility label composition
     EdgeStripGeometry.kt            aligned touch area, full-strip exclusion, clamped fallback
     EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
     StyleSetting.kt                 Mono/Paper + DateFormatting + one-shot midnight delay + Motion
@@ -491,14 +503,16 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 107 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 111 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (107 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (111 tests per
 variant, JUnit 4):
 
+- `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
+  includes weekday and month-day.
 - `AppAlphabetTest` (11): normalization incl. combining Éclair and Vietnamese, sorting,
   section grouping/order, exam set (Apple, Éclair precomposed/combining, Đào, Đèn, Äpfel,
   3M, #tag, emoji, Греция, 日本語, blank-label package fallback, two Notes), `#` group,
@@ -543,6 +557,8 @@ variant, JUnit 4):
   later load works, read-failure outcome retry, save exception then later save works, clamp
   at 12 and keep hidden entries, drops negative user ids, edit sequence persists across
   instances.
+- `HomeGesturesTest` (2): favorites scroll enabled only for known positive overflow, edge
+  zone exclusion and upward threshold for the home swipe-up detector.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
 - `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents

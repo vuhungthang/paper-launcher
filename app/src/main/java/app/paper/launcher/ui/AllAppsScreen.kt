@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.AppAlphabet
 import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.DateLabels
@@ -190,20 +191,10 @@ private fun AppRow(
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val description = if (isWork) "${entry.displayLabel}, work profile" else null
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 54.9.dp)
-            .semantics {
-                if (description != null) contentDescription = description
-                customActions = listOf(
-                    CustomAccessibilityAction("Options for ${entry.displayLabel}") {
-                        onLongClick()
-                        true
-                    }
-                )
-            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -213,6 +204,15 @@ private fun AppRow(
                 onLongClick = onLongClick,
                 onClick = onClick,
             )
+            .semantics {
+                contentDescription = AccessibilityLabels.app(entry.displayLabel, isWork)
+                customActions = listOf(
+                    CustomAccessibilityAction("Options for ${entry.displayLabel}") {
+                        onLongClick()
+                        true
+                    }
+                )
+            }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

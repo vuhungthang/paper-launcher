@@ -45,15 +45,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.DateLabels
 
 data class InsetsInfo(
@@ -146,17 +149,23 @@ fun DateHeader(
     showMark: Boolean,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    actions: List<CustomAccessibilityAction> = emptyList(),
 ) {
     val dateSize = if (compact) 29.0f else 35.1f
     val interaction = remember { MutableInteractionSource() }
     val baseModifier = if (onClick != null) {
-        modifier.clickable(
-            interactionSource = interaction,
-            indication = null,
-            onClickLabel = "Open all apps",
-            role = Role.Button,
-            onClick = onClick,
-        )
+        modifier
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = "Open all apps",
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics {
+                contentDescription = AccessibilityLabels.date(labels.weekday, labels.monthDay)
+                if (actions.isNotEmpty()) customActions = actions
+            }
     } else {
         modifier
     }
@@ -198,6 +207,7 @@ fun TextAction(
                 role = Role.Button,
                 onClick = onClick,
             )
+            .semantics { contentDescription = text }
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -223,13 +233,6 @@ fun SmallAction(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .widthIn(min = 48.dp)
-            .then(
-                if (description != null) {
-                    Modifier.semantics { contentDescription = description }
-                } else {
-                    Modifier
-                }
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -237,6 +240,7 @@ fun SmallAction(
                 role = Role.Button,
                 onClick = onClick,
             )
+            .semantics { contentDescription = description ?: text }
             .padding(vertical = 12.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -268,6 +272,7 @@ fun MenuAction(
                 role = Role.Button,
                 onClick = onClick,
             )
+            .semantics { contentDescription = text }
             .padding(vertical = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -318,7 +323,7 @@ fun SearchField(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp)
-                .semantics { contentDescription = "Search apps" },
+                .semantics(mergeDescendants = true) { contentDescription = "Search apps" },
             singleLine = true,
             textStyle = PaperType.app(look, 20.6f),
             cursorBrush = SolidColor(if (look.mono) look.ink else look.accent),
@@ -347,6 +352,7 @@ fun SearchField(
                         role = Role.Button,
                         onClick = { onValueChange("") },
                     )
+                    .semantics { contentDescription = "Clear search" }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -367,7 +373,10 @@ fun ScrimTap(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
+                onClickLabel = "Dismiss",
+                role = Role.Button,
                 onClick = onDismiss,
             )
+            .semantics { contentDescription = "Dismiss" }
     )
 }
