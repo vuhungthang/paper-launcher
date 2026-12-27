@@ -116,18 +116,16 @@ fun AllAppsScreen(
                     ),
                 )
             }
-            if (plan.showSearch) {
-                SearchField(
-                    value = vm.query,
-                    onValueChange = vm::updateQuery,
-                    look = look,
-                    modifier = Modifier.padding(
-                        start = startPad,
-                        end = listEndPad,
-                        top = plan.searchTopPaddingDp.dp,
-                    ),
-                )
-            }
+            SearchField(
+                value = vm.query,
+                onValueChange = vm::updateQuery,
+                look = look,
+                modifier = Modifier.padding(
+                    start = startPad,
+                    end = listEndPad,
+                    top = plan.searchTopPaddingDp.dp,
+                ),
+            )
             val listGapDp = plan.listTopGapDp + plan.listTopPaddingDp
             if (listGapDp > 0f) {
                 Spacer(Modifier.height(listGapDp.dp))
@@ -177,17 +175,19 @@ fun AllAppsScreen(
                     ) {
                         sections.forEach { section ->
                             item(key = "header-${section.letter}") {
-                                BasicText(
-                                    text = section.letter.uppercase(),
-                                    style = PaperType.sectionLabel(look),
-                                    modifier = Modifier
-                                        .padding(start = startPad, end = listEndPad)
-                                        .padding(
-                                            top = plan.sectionHeaderTopPaddingDp.dp,
-                                            bottom = plan.sectionHeaderBottomPaddingDp.dp,
-                                        )
-                                        .semantics { heading() },
-                                )
+                                if (plan.showSectionHeaders) {
+                                    BasicText(
+                                        text = section.letter.uppercase(),
+                                        style = PaperType.sectionLabel(look),
+                                        modifier = Modifier
+                                            .padding(start = startPad, end = listEndPad)
+                                            .padding(
+                                                top = plan.sectionHeaderTopPaddingDp.dp,
+                                                bottom = plan.sectionHeaderBottomPaddingDp.dp,
+                                            )
+                                            .semantics { heading() },
+                                    )
+                                }
                             }
                             items(items = section.apps, key = { "${it.key}" }) { app ->
                                 AppRow(

@@ -20,7 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -30,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -218,7 +222,13 @@ fun HomeScreen(
                             bottomInsetDp = insets.bottom.value,
                             visibleCount = visibleFavorites.size,
                         )
-                        val hintFade = if (plan.overflow) {
+                        var measuredViewportPx by remember { mutableIntStateOf(0) }
+                        var measuredContentPx by remember { mutableIntStateOf(0) }
+                        val measuredOverflow = HomeCompactLayout.hasOverflow(
+                            contentHeightPx = measuredContentPx,
+                            viewportHeightPx = measuredViewportPx,
+                        )
+                        val hintFade = if (measuredOverflow) {
                             Modifier
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                 .drawWithCache {
@@ -254,16 +264,18 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .padding(bottom = insets.bottom)
                                 .height(plan.viewportHeightDp.dp)
+                                .onSizeChanged { measuredViewportPx = it.height }
                                 .then(hintFade)
-                                .verticalScroll(favoritesScroll, enabled = plan.overflow),
+                                .verticalScroll(favoritesScroll, enabled = measuredOverflow),
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onSizeChanged { measuredContentPx = it.height }
                                     .padding(
                                         start = startPad,
                                         end = endPad,
-                                        bottom = if (plan.overflow) 12.dp else 0.dp,
+                                        bottom = if (measuredOverflow) 12.dp else 0.dp,
                                     ),
                             ) {
                                 FavoritesContent(

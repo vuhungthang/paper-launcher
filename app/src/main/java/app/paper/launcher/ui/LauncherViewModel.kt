@@ -25,6 +25,8 @@ import app.paper.launcher.core.AppAlphabet
 import app.paper.launcher.core.DefaultFavorites
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.FavoritesData
+import app.paper.launcher.core.FavoritesDefaultsPolicy
+import app.paper.launcher.core.FavoritesFeedback
 import app.paper.launcher.core.FavoritesLoadOutcome
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
@@ -223,8 +225,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
             favorites.take(FavoriteListOps.MAX_VISIBLE)
         }
-        if (mutated && !favoritesWriteBlocked && !favoritesStoreUnavailable) {
-            persistFavorites(favorites, initialized)
+        if (mutated) {
+            if (favoritesWriteBlocked || favoritesStoreUnavailable) {
+                showStorageUnavailableWarning()
+            } else {
+                persistFavorites(favorites, initialized)
+            }
         }
 
         val startup = withContext(Dispatchers.IO) {
@@ -355,8 +361,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 favorites = outcome.data.favorites
                 initialized = outcome.data.initialized
                 refreshVisibleFromApps()
+                seedDefaultsIfNeeded()
             }
         }
+    }
+
+    private suspend fun seedDefaultsIfNeeded() {
+        val readable = !favoritesWriteBlocked && !favoritesStoreUnavailable
+        if (!FavoritesDefaultsPolicy.shouldCreateDefaults(initialized, readable, appsLoaded)) return
+        val hints = withContext(Dispatchers.IO) {
+            runCatching { repo.resolveDefaultHints() }.getOrDefault(emptyMap())
+        }
+        val stillReadable = !favoritesWriteBlocked && !favoritesStoreUnavailable
+        if (!FavoritesDefaultsPolicy.shouldCreateDefaults(initialized, stillReadable, appsLoaded)) return
+        val defaults = DefaultFavorites.pick(
+            apps = apps,
+            mainUserSerial = mainUserSerial,
+            ownPackage = app.packageName,
+            preferredPackages = hints,
+        )
+        favorites = defaults
+        initialized = true
+        refreshVisibleFromApps()
+        persistFavorites(defaults, true)
     }
 
     private fun refreshMotionScale() {
@@ -401,7 +428,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val loadedApps = computed.result.apps
         apps = loadedApps
         mainUserSerial = computed.result.mainUserSerial
-        val firstLoad = !appsLoaded
         appsLoaded = true
         alphabetLetters = AppAlphabet.stripLetters(loadedApps)
         if (selectedLetter !in alphabetLetters) {
@@ -413,7 +439,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val canAutoWrite = !favoritesWriteBlocked && !favoritesStoreUnavailable
         var stored = before
         var defaultsCreated = false
-        if (!initialized && firstLoad && canAutoWrite) {
+        if (FavoritesDefaultsPolicy.shouldCreateDefaults(initialized, canAutoWrite, appsLoaded)) {
             stored = DefaultFavorites.pick(
                 apps = loadedApps,
                 mainUserSerial = mainUserSerial,
@@ -462,22 +488,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun updateFavorites(transform: (List<Favorite>) -> List<Favorite>) {
+    private fun updateFavorites(transform: (List<Favorite>) -> List<Favorite>): Boolean {
         if (!favoritesLoaded) {
             pendingMutations.addLast(transform)
-            return
+            return false
         }
         val newList = transform(favorites)
-        if (newList == favorites) return
+        if (newList == favorites) return false
         favorites = newList
         initialized = true
         refreshVisibleFromApps()
         if (favoritesWriteBlocked || favoritesStoreUnavailable) {
-            if (message != STORAGE_UNAVAILABLE_MESSAGE) {
-                showMessage(STORAGE_UNAVAILABLE_MESSAGE)
-            }
-        } else {
-            persistFavorites(newList, initialized)
+            showStorageUnavailableWarning()
+            return false
+        }
+        persistFavorites(newList, initialized)
+        return true
+    }
+
+    private fun showStorageUnavailableWarning() {
+        if (message != FavoritesFeedback.STORAGE_UNAVAILABLE) {
+            showMessage(FavoritesFeedback.STORAGE_UNAVAILABLE)
         }
     }
 
@@ -650,8 +681,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             showMessage("Favorites are full")
             return
         }
-        updateFavorites { result.favorites }
-        showMessage(if (result.added) "Added to favorites" else "Removed from favorites")
+        val accepted = updateFavorites { result.favorites }
+        FavoritesFeedback.toggleSuccess(
+            added = result.added,
+            acceptedForSaving = accepted,
+        )?.let(::showMessage)
     }
 
     fun removeFavorite(key: AppKey) {
@@ -740,6 +774,5 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         const val PREFS_NAME = "paper"
         const val KEY_STYLE = "style"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
-        const val STORAGE_UNAVAILABLE_MESSAGE = "Favorites storage unavailable — changes not saved"
     }
 }

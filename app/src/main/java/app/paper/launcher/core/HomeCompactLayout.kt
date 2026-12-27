@@ -4,7 +4,6 @@ data class HomeCompactPlan(
     val rowHeightDp: Float,
     val viewportHeightDp: Float,
     val topSlackDp: Float,
-    val overflow: Boolean,
 )
 
 object HomeCompactLayout {
@@ -18,15 +17,23 @@ object HomeCompactLayout {
     ): HomeCompactPlan {
         val available = availableHeightDp.coerceAtLeast(0f)
         val bottom = bottomInsetDp.coerceAtLeast(0f)
-        val usable = (available - bottom - TOP_GAP_DP).coerceAtLeast(0f)
+        val maxViewport = (available - bottom).coerceAtLeast(0f)
+        val usable = (maxViewport - TOP_GAP_DP).coerceAtLeast(0f)
         val maxRows = (usable / ROW_HEIGHT_DP).toInt()
         val rows = minOf(visibleCount.coerceAtLeast(0), maxRows)
-        val viewport = rows * ROW_HEIGHT_DP
+        val wholeRowViewport = rows * ROW_HEIGHT_DP
+        val viewport = when {
+            wholeRowViewport > 0f -> wholeRowViewport
+            visibleCount > 0 && maxViewport > 0f -> maxViewport
+            else -> 0f
+        }
         return HomeCompactPlan(
             rowHeightDp = ROW_HEIGHT_DP,
             viewportHeightDp = viewport,
             topSlackDp = (available - bottom - viewport).coerceAtLeast(0f),
-            overflow = visibleCount > maxRows,
         )
     }
+
+    fun hasOverflow(contentHeightPx: Int, viewportHeightPx: Int): Boolean =
+        viewportHeightPx > 0 && contentHeightPx > viewportHeightPx
 }

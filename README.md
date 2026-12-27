@@ -110,17 +110,21 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   8 dp outer gap clips scrolled rows below the handwritten mark; when everything fits, that
   inner bottom inset stays inside the viewport and the normal portrait layout does not move.
   Compact heights use the smaller date (3 dp tighter top padding), 48 dp minimum rows and a
-  measured viewport (`HomeCompactLayout`) that ends on a whole row, never cutting a row at
-  rest; overflow still scrolls and shows a quiet bottom `DstIn` fade as the only "more
-  follows" hint. Compact rows keep the last text clear of the gesture bar and the viewport
-  top at least 8 dp below the handwritten mark.
+  measured viewport (`HomeCompactLayout`) that ends on a whole row for standard rows, never
+  cutting a row at rest; if less than one row of space is left the viewport stays positive
+  instead of collapsing to zero. Scrolling and the quiet bottom `DstIn` fade decision come
+  from the measured content and viewport, so wrapped long names and 200% font rows remain
+  reachable; app names keep wrapping (the spec requires long names and 200% font not to
+  break or hide anything essential). Compact rows keep the last text clear of the gesture
+  bar and the viewport top at least 8 dp below the handwritten mark.
 - All-apps: compact date, quiet inline search, list rows 54.9 dp minimum / Inter 21.4 dp,
   list starts ~289.8 dp from the top on the reference screen plus 10 dp search-to-list gap
-  on spacious heights; short heights use a pure `ListLayoutPolicy` that collapses the date
-  header (and compact section heading padding, then search if needed) so at least one full
-  result row stays visible and tappable, including landscape with a 200 dp+ keyboard and
-  320 × 457 dp at 200% font; tiny heights scale the fades instead of drawing a transparent
-  list. The top/bottom fades are an offscreen `DstIn` alpha mask on the list content only,
+  on spacious heights; short heights use a pure `ListLayoutPolicy` that keeps the search
+  field composed, visible and focused and gives up space in order: date header/title, gaps
+  and section headers, fades, then allows a partial result row. This covers landscape with
+  a 200 dp+ keyboard and 320 × 457 dp at 200% font; tiny heights scale or drop fades instead
+  of drawing a transparent list, and no keyboard-height sweep removes search or alternates
+  between states. The top/bottom fades are an offscreen `DstIn` alpha mask on the list content only,
   so the paper grain runs through unbroken (no solid band); the bottom fade reaches zero at
   the gesture-bar top inset, so rows are fully faded before the bar while the end-of-list
   bottom padding keeps the last row above it. Selecting a section leaves the previous row
@@ -303,10 +307,16 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     Storage reads distinguish missing, unreadable and corrupt (`StorageRead` /
     `FavoritesLoadOutcome`): retries exhausted on an unreadable store leave Home usable
     with no automatic writes or defaults, and a later successful read (on resume or next
-    start) restores the stored favorites. Explicit edits while writes are blocked stay in
-    memory only and show a quiet "changes not saved" message; they are never written over
-    the unreadable store. App-list keys are computed once on the background load, sorted
-    once, and filtered by key; app-list reloads catch errors and later reloads still work.
+    start) restores the stored favorites. If that later read is readable and uninitialized
+    with apps loaded, first-run defaults are created even though it was not the first
+    load; a stored initialized empty list (deliberately emptied) stays empty. Explicit
+    edits while writes are blocked stay in memory only and show a quiet "changes not
+    saved" message; they are never written over the unreadable store. Toggle success
+    messages ("Added/Removed from favorites") appear only after the edit is accepted for
+    saving, so the blocked warning is not replaced; add/remove/replace/reorder all share
+    that gate, while style uses its own SharedPreferences store. App-list keys are computed
+    once on the background load, sorted once, and filtered by key; app-list reloads catch
+    errors and later reloads still work.
     Home composes immediately and shows saved favourites (up to six) as soon as the small
     file read completes while the app list loads separately; a 350-entry catalogue test
     exercises sorting/grouping and the list is a `LazyColumn`. Rotation keeps state in the
@@ -561,12 +571,12 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 131 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 138 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (131 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (138 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -627,14 +637,21 @@ variant, JUnit 4):
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
   overflow padding reserving the bottom inset outside the scroll viewport plus top gap.
-- `HomeCompactLayoutTest` (3): landscape 275 dp/six favorites shows five whole rows with
-  overflow, short 320×457-like area shows six whole rows, and every viewport lands on a
-  whole-row boundary with the top gap.
-- `ListLayoutPolicyTest` (5): all-apps and picker collapse their optional header (and
-  compact section headings/search) for landscape 914×411 dp with 200/250/300 dp keyboards
-  while keeping one full row, short 320×457 dp at 200% font, spacious 10 dp search-list
-  gap and full fades, tiny heights never negative or transparent, and mask stops stay
-  monotonic/visible and reach zero at the gesture-bar inset.
+- `HomeCompactLayoutTest` (5): landscape 275 dp/six favorites shows five whole rows,
+  short 320×457-like area shows six whole rows, every standard viewport lands on a
+  whole-row boundary with the top gap, less than one row of space still yields a positive
+  viewport, and measured overflow detects wrapped/large-font rows.
+- `ListLayoutPolicyTest` (7): all-apps and picker collapse their optional header, compact
+  and hide section headings, give up picker/search gaps, then drop fades and allow a
+  partial row for landscape 914×411 dp with 200/250/300 dp keyboards, short 320×457 dp at
+  200% font, spacious 10 dp search-list gap and full fades, tiny heights never negative or
+  transparent, mask stops monotonic/visible and zero at the gesture-bar inset, gap
+  give-up before partial rows, and a 0→full→0 keyboard sweep proves search never
+  disappears and state flags never oscillate.
+- `FavoritesFeedbackTest` (2): blocked toggles never emit a success message (warning
+  constant), accepted toggles emit Added/Removed.
+- `FavoritesDefaultsPolicyTest` (1): defaults seed only for readable uninitialized stores
+  with apps loaded; a deliberately emptied (initialized) list stays empty.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
 - `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents
@@ -655,17 +672,21 @@ the Pixel 7 in the later device step:
   fades reaching zero at the gesture bar with the last row above it, and options-panel
   first-control left alignment (Up/Mono) with 48 dp targets.
 - Short all-apps/picker layouts with the keyboard open in landscape and 320×457 dp at
-  200% font, compact section heading/picker header collapse, and the options/menu/picker
-  bottom inset clipping outside their scrolling viewports.
+  200% font, search focus/IME retention across keyboard height sweeps, header/section/
+  fade/partial-row fallback order, and the options/menu/picker bottom inset clipping
+  outside their scrolling viewports.
 - Gesture navigation behaviour with the full-strip exclusion rectangle (the documented
   home-activity exemption from the 200 dp cap and the fallback bottom-200 dp clamp),
   vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
 - Alphabet strip fit and touch centers in landscape and short 320×457 dp screens, options
   panel favorite-action wrapping at 200% font, and long-press cancellation on a slow
   horizontal swipe versus still press/swipe-up/tap/edge scrub.
-- Home compact-height whole-row viewports, overflow bottom-fade hint, gesture-bar
-  clearance (including 200% font), and the clear gap below the handwritten mark when
-  favorites are scrolled.
+- Home compact-height whole-row viewports, measured scrolling/fade with wrapped names and
+  200% font rows, positive tiny viewports, overflow bottom-fade hint, gesture-bar
+  clearance, and the clear gap below the handwritten mark when favorites are scrolled.
+- First-load unreadable → later truly missing recovery creating defaults in-session, a
+  deliberately emptied stored list staying empty, and blocked-add/remove/replace/reorder
+  warning persistence versus toggle success messages on device.
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions including
   hidden-underlay semantics while overlays are open, 200% font scaling, rotation,
   small-screen and landscape/multi-window layouts, cutout insets.

@@ -356,18 +356,16 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                     TextAction("Cancel", look) { vm.closePicker() }
                 }
             }
-            if (plan.showSearch) {
-                SearchField(
-                    value = vm.pickerQuery,
-                    onValueChange = vm::updatePickerQuery,
-                    look = look,
-                    modifier = Modifier.padding(
-                        start = 36.6.dp + insets.start,
-                        end = 24.dp + insets.end,
-                        top = plan.searchTopPaddingDp.dp,
-                    ),
-                )
-            }
+            SearchField(
+                value = vm.pickerQuery,
+                onValueChange = vm::updatePickerQuery,
+                look = look,
+                modifier = Modifier.padding(
+                    start = 36.6.dp + insets.start,
+                    end = 24.dp + insets.end,
+                    top = plan.searchTopPaddingDp.dp,
+                ),
+            )
             val listTopPaddingDp = plan.listTopGapDp + plan.listTopPaddingDp
             if (listTopPaddingDp > 0f) {
                 Spacer(Modifier.height(listTopPaddingDp.dp))
@@ -377,7 +375,10 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(bottom = plan.bottomSafeInsetDp.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(
+                    top = plan.listContentTopPaddingDp.dp,
+                    bottom = 24.dp,
+                ),
             ) {
                 if (filtered.isEmpty()) {
                     item {

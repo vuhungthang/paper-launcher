@@ -151,3 +151,11 @@ object DefaultFavorites {
         }
     }
 }
+
+object FavoritesDefaultsPolicy {
+    fun shouldCreateDefaults(
+        initialized: Boolean,
+        storageReadable: Boolean,
+        appsLoaded: Boolean,
+    ): Boolean = !initialized && storageReadable && appsLoaded
+}
