@@ -2,11 +2,14 @@ package app.paper.launcher.ui
 
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
@@ -49,6 +52,7 @@ import app.paper.launcher.core.HeaderTapGuard
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
+import app.paper.launcher.core.SettingsIntentPolicy
 import app.paper.launcher.core.StoredChoicePolicy
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
@@ -1126,11 +1130,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun tryStartSettings(intent: Intent): Boolean = try {
-        app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        true
-    } catch (_: Throwable) {
-        false
+    private fun tryStartSettings(intent: Intent): Boolean {
+        val activity = runCatching {
+            app.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        }.getOrNull() ?: return false
+        val appInfo = activity.applicationInfo ?: return false
+        val isSystemApp = (appInfo.flags and
+            (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+        val target = SettingsIntentPolicy.explicitTarget(
+            packageName = activity.packageName,
+            className = activity.name,
+            isSystemApp = isSystemApp,
+        ) ?: return false
+        return try {
+            val explicit = Intent(intent).setComponent(ComponentName(target.packageName, target.className))
+            app.startActivity(explicit.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun showMessage(text: String) {
