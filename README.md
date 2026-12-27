@@ -57,3 +57,4 @@ Use JDK 21 and an Android SDK with platform 36 and build-tools 36.0.0 (no secret
 ## Credits and font licenses
 - **Design and inspiration:** Quiet design files are in [design/README.md](design/README.md); the idea was inspired by Niagara Launcher, and this project contains no Niagara Launcher code or assets.
 - **Fonts:** Inter, Newsreader, Patrick Hand, Dancing Script, Caveat and Reenie Beanie are under the SIL Open Font License 1.1; license texts are in [app/src/main/assets/licenses/](app/src/main/assets/licenses/).
+- **License:** Code is under the MIT License (see [LICENSE](LICENSE)); bundled fonts are under their own SIL OFL 1.1 licenses.
