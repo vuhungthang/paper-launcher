@@ -21,6 +21,29 @@ sealed interface FavoritesLoadOutcome {
     data object Unreadable : FavoritesLoadOutcome
 }
 
+object FavoritesLoadRetry {
+    const val MAX_ATTEMPTS = 3
+    const val RETRY_DELAY_MS = 50L
+
+    fun load(
+        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        attempt: () -> FavoritesLoadOutcome,
+    ): FavoritesLoadOutcome {
+        var readOnlyFallback: FavoritesLoadOutcome.Loaded? = null
+        var attempts = 0
+        while (attempts < MAX_ATTEMPTS) {
+            attempts++
+            val outcome = runCatching(attempt).getOrNull()
+            when {
+                outcome is FavoritesLoadOutcome.Loaded && outcome.storageReadable -> return outcome
+                outcome is FavoritesLoadOutcome.Loaded -> readOnlyFallback = outcome
+            }
+            if (attempts < MAX_ATTEMPTS) sleep(RETRY_DELAY_MS)
+        }
+        return readOnlyFallback ?: FavoritesLoadOutcome.Unreadable
+    }
+}
+
 class FavoritesRepository(private val storage: FavoritesStorage) {
     fun loadOutcome(): FavoritesLoadOutcome {
         val primaryRead = safeRead { storage.readPrimary() }

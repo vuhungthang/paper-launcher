@@ -190,6 +190,42 @@ class ListLayoutPolicyTest {
     }
 
     @Test
+    fun pickerKeepsCompactCancelWhenTitleCollapses() {
+        val full = ListLayoutPolicy.plan(
+            kind = ListScreenKind.PICKER,
+            availableHeightDp = 411f,
+            topInsetDp = 24f,
+            bottomInsetDp = 24f,
+            fontScale = 1f,
+        )
+        assertTrue(full.showHeader)
+        assertTrue(full.showSearch)
+        assertFalse(full.showCompactCancel)
+
+        for (keyboard in listOf(200f, 250f, 300f)) {
+            val short = ListLayoutPolicy.plan(
+                kind = ListScreenKind.PICKER,
+                availableHeightDp = 411f - keyboard,
+                topInsetDp = 24f,
+                bottomInsetDp = 0f,
+                fontScale = 1f,
+            )
+            assertFalse("keyboard=$keyboard", short.showHeader)
+            assertTrue("keyboard=$keyboard search", short.showSearch)
+            assertTrue("keyboard=$keyboard compact cancel", short.showCompactCancel)
+        }
+
+        val allApps = ListLayoutPolicy.plan(
+            kind = ListScreenKind.ALL_APPS,
+            availableHeightDp = 411f - 300f,
+            topInsetDp = 24f,
+            bottomInsetDp = 0f,
+            fontScale = 1f,
+        )
+        assertFalse(allApps.showCompactCancel)
+    }
+
+    @Test
     fun short320At200PercentKeepsOneFullRowVisibleAndScaledFades() {
         val plan = ListLayoutPolicy.plan(
             kind = ListScreenKind.ALL_APPS,
@@ -335,6 +371,10 @@ class ListLayoutPolicyTest {
             for (keyboard in keyboards) {
                 val plan = planAt(keyboard)
                 assertTrue("search removed at keyboard=$keyboard for $kind", plan.showSearch)
+                assertEquals(
+                    kind == ListScreenKind.PICKER && !plan.showHeader,
+                    plan.showCompactCancel,
+                )
                 if (headerHidden) assertFalse("header reappeared at $keyboard", plan.showHeader)
                 if (!plan.showHeader) headerHidden = true
                 if (kind == ListScreenKind.ALL_APPS) {

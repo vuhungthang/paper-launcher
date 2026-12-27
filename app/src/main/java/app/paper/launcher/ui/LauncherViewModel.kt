@@ -28,6 +28,7 @@ import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.core.FavoritesDefaultsPolicy
 import app.paper.launcher.core.FavoritesFeedback
 import app.paper.launcher.core.FavoritesLoadOutcome
+import app.paper.launcher.core.FavoritesLoadRetry
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.Motion
@@ -180,18 +181,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun loadFavoritesThenStart() {
         val outcome = withContext(Dispatchers.IO) {
-            var result: FavoritesLoadOutcome? = null
-            var attempt = 0
-            while (attempt < 3 && result == null) {
-                val current = runCatching { favoritesRepo.loadOutcome() }.getOrNull()
-                if (current == null || current is FavoritesLoadOutcome.Unreadable) {
-                    attempt++
-                    if (attempt < 3) Thread.sleep(50L)
-                } else {
-                    result = current
-                }
-            }
-            result ?: FavoritesLoadOutcome.Unreadable
+            FavoritesLoadRetry.load { favoritesRepo.loadOutcome() }
         }
         when (outcome) {
             is FavoritesLoadOutcome.Loaded -> {
@@ -353,7 +343,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (favoritesReloadJob?.isActive == true) return
         favoritesReloadJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                runCatching { favoritesRepo.loadOutcome() }.getOrNull()
+                FavoritesLoadRetry.load { favoritesRepo.loadOutcome() }
             }
             if (outcome is FavoritesLoadOutcome.Loaded && outcome.storageReadable) {
                 favoritesStoreUnavailable = false

@@ -123,7 +123,8 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   field composed, visible and focused and gives up space in order: date header/title, gaps
   and section headers, fades, then allows a partial result row. The picker title stays on
   one line with an ellipsis (matching the one-line header plan) while its full text remains
-  the accessibility description. This covers landscape with
+  the accessibility description; when that title row collapses, a compact Cancel action
+  stays next to the still-composed search field. This covers landscape with
   a 200 dp+ keyboard and 320 × 457 dp at 200% font; tiny heights scale or drop fades instead
   of drawing a transparent list, and no keyboard-height sweep removes search or alternates
   between states. The top/bottom fades are an offscreen `DstIn` alpha mask on the list content only,
@@ -510,13 +511,17 @@ APK:
   the launcher was not running stays saved and hidden.
 - **Atomic + dual copy**: writes go to a temp file, `fd.sync()`, then atomic move
   (`Files.move(..., ATOMIC_MOVE)` with fallback) to the primary and again to the backup.
-  Reads are capped at 64 KiB per file and distinguish missing (`StorageRead.Missing`),
-  unreadable/oversized (`StorageRead.Unreadable`) and content. Both missing is a healthy
-  first start; corrupt primary with a good backup heals both; a good backup/primary beside
-  an unreadable copy is loaded read-only without healing. Both unreadable returns
-  `FavoritesLoadOutcome.Unreadable`: the ViewModel retries three times, leaves Home usable,
-  writes nothing automatically and creates no defaults; a later successful read (resume or
-  next start) restores the real favorites. Explicit edits in that state stay in memory
+  Reads are capped at 256 KiB per file (above the true worst-case 12-entry encoded list
+  with 1024-codepoint four-byte identifiers and 100-codepoint labels), and distinguish
+  missing (`StorageRead.Missing`: only a definite no-such-file result), unreadable/oversized
+  (`StorageRead.Unreadable`: permission/IO errors, non-regular files, oversize) and content.
+  Both missing is a healthy first start; corrupt primary with a good backup heals both; a
+  good backup/primary beside an unreadable copy is loaded read-only without healing. Both
+  unreadable returns `FavoritesLoadOutcome.Unreadable`: the ViewModel makes up to three load
+  attempts (initial plus two 50 ms retries), retrying a single-copy read failure the same
+  way and then falling back to read-only; complete failure leaves Home usable, writes
+  nothing automatically and creates no defaults; a later successful read (resume or next
+  start) restores the real favorites. Explicit edits in that state stay in memory
   only and show a quiet message. `save` returns whether the primary write was accepted;
   the save worker warns when it fails, ignores backup-only failure after a good primary,
   and retries only on the next edit. When a partial primary has fewer readable favorites than
@@ -564,7 +569,7 @@ app/src/main/java/app/paper/launcher/
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
                                     suspension checks, launch/app info, user id→serial
-    FileFavoriteStorage.kt          atomic dual-file storage, 64 KiB capped reads
+    FileFavoriteStorage.kt          atomic dual-file storage, 256 KiB capped reads
   ui/
     LauncherViewModel.kt            state, IO coroutines, ordered save queue, pending edits,
                                     full-removal matching, callbacks/broadcasts, actions
@@ -579,12 +584,12 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 143 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 150 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (143 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (150 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -629,11 +634,13 @@ variant, JUnit 4):
   returns, unavailable/updating/suspended hidden not lost, at most six visible with
   overflow hidden then returning, confirmed full removal removes only that favorite, work
   serial matching, empty.
-- `FileFavoriteStorageTest` (4): capped file read accepts a bounded file (including exact
-  64 KiB), rejects a file over 64 KiB and respects a smaller test cap; storage read states
-  distinguish missing, content, oversized and directory/unreadable; `writeFiles` returns
-  false with backup untouched on primary failure and returns true after a good primary
-  write even when backup fails.
+- `FileFavoriteStorageTest` (6): capped file read accepts a bounded file (including exact
+  256 KiB), rejects a file over 256 KiB and respects a smaller test cap; storage read states
+  distinguish missing, content, oversized and directory/unreadable; injected permission/IO
+  failures are unreadable while only no-such-file is missing; the maximum encoded 12-entry
+  list (1024 four-byte codepoint identifiers, 100-codepoint labels) round-trips through
+  `writeFiles`/`readStorage`; `writeFiles` returns false with backup untouched on primary
+  failure and returns true after a good primary write even when backup fails.
 - `FavoritesRepositoryTest` (22): missing storage, save/load, wrong-type primary fallback +
   heal, truncated primary fallback, partial primary with a more complete backup prefers the
   backup and heals both, partial primary richer than backup keeps primary and heals backup,
@@ -652,17 +659,20 @@ variant, JUnit 4):
   short 320×457-like area shows six whole rows, every standard viewport lands on a
   whole-row boundary with the top gap, less than one row of space still yields a positive
   viewport, and measured overflow detects wrapped/large-font rows.
-- `ListLayoutPolicyTest` (7): all-apps and picker collapse their optional header, compact
+- `ListLayoutPolicyTest` (8): all-apps and picker collapse their optional header, compact
   and hide section headings, give up picker/search gaps, then drop fades and allow a
   partial row for landscape 914×411 dp with 200/250/300 dp keyboards, short 320×457 dp at
   200% font, spacious 10 dp search-list gap and full fades, tiny heights never negative or
   transparent, mask stops monotonic/visible and zero at the gesture-bar inset, gap
-  give-up before partial rows, and a 0→full→0 keyboard sweep proves search never
-  disappears and state flags never oscillate.
+  give-up before partial rows, picker compact-Cancel when its title collapses, and a
+  0→full→0 keyboard sweep proves search never disappears and state flags never oscillate.
 - `FavoritesFeedbackTest` (2): blocked toggles never emit a success message (warning
   constant), accepted toggles emit Added/Removed.
 - `FavoritesDefaultsPolicyTest` (1): defaults seed only for readable uninitialized stores
   with apps loaded; a deliberately emptied (initialized) list stays empty.
+- `FavoritesLoadRetryTest` (4): one-copy read-only retries into a healthy load, persistent
+  read-only falls back to read-only after three attempts, complete failure stays unreadable
+  after three attempts, and a real repository single-copy read recovery works via retry.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
 - `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents
@@ -699,8 +709,9 @@ the Pixel 7 in the later device step:
   deliberately emptied stored list staying empty, and blocked-add/remove/replace/reorder
   warning persistence versus toggle success messages on device.
 - Long picker "Replace …" titles ellipsizing on one line while TalkBack reads the full
-  title, and full-disk primary write failure surfacing the "not saved" warning after a
-  prior success (with backup-only failure staying silent).
+  title, compact Cancel staying reachable beside the search field when the title collapses
+  at short heights/200% font, and full-disk primary write failure surfacing the "not saved"
+  warning after a prior success (with backup-only failure staying silent).
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions including
   hidden-underlay semantics while overlays are open, 200% font scaling, rotation,
   small-screen and landscape/multi-window layouts, cutout insets.

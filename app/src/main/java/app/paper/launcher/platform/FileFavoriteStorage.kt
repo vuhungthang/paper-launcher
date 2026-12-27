@@ -6,7 +6,10 @@ import app.paper.launcher.core.StorageRead
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 
 class FileFavoriteStorage(context: Context) : FavoritesStorage {
     private val directory = File(context.filesDir, "paper")
@@ -22,7 +25,7 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
     private fun readStorageFile(file: File): StorageRead = readStorage(file)
 
     companion object {
-        const val MAX_SAVED_FILE_BYTES = 64 * 1024
+        const val MAX_SAVED_FILE_BYTES = 256 * 1024
 
         fun writeFiles(primary: File, backup: File, text: String): Boolean {
             val primaryWritten = try {
@@ -56,17 +59,29 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
             }
         }
 
-        fun readStorage(file: File, maxBytes: Int = MAX_SAVED_FILE_BYTES): StorageRead = try {
-            when {
-                !file.exists() -> StorageRead.Missing
-                !file.isFile || maxBytes < 0 || file.length() > maxBytes -> StorageRead.Unreadable
-                else -> {
-                    val text = readCapped(file, maxBytes)
-                    if (text == null) StorageRead.Unreadable else StorageRead.Content(text)
-                }
+        fun readStorage(
+            file: File,
+            maxBytes: Int = MAX_SAVED_FILE_BYTES,
+            attributes: (Path) -> BasicFileAttributes = {
+                Files.readAttributes(it, BasicFileAttributes::class.java)
+            },
+        ): StorageRead {
+            val attrs = try {
+                attributes(file.toPath())
+            } catch (_: NoSuchFileException) {
+                return StorageRead.Missing
+            } catch (_: Throwable) {
+                return StorageRead.Unreadable
             }
-        } catch (_: Throwable) {
-            StorageRead.Unreadable
+            if (maxBytes < 0 || !attrs.isRegularFile || attrs.size() > maxBytes) {
+                return StorageRead.Unreadable
+            }
+            return try {
+                val text = readCapped(file, maxBytes)
+                if (text == null) StorageRead.Unreadable else StorageRead.Content(text)
+            } catch (_: Throwable) {
+                StorageRead.Unreadable
+            }
         }
 
         fun readCapped(file: File, maxBytes: Int = MAX_SAVED_FILE_BYTES): String? {

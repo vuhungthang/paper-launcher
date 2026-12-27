@@ -7,13 +7,16 @@ import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.core.FavoritesLoadOutcome
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.FavoritesStorage
+import app.paper.launcher.core.LabelSanitizer
 import app.paper.launcher.core.StorageRead
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
 import app.paper.launcher.platform.FileFavoriteStorage
 import java.io.File
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -379,6 +382,65 @@ class FileFavoriteStorageTest {
             oversized.writeBytes(ByteArray(FileFavoriteStorage.MAX_SAVED_FILE_BYTES + 1) { 'a'.code.toByte() })
             assertEquals(StorageRead.Unreadable, FileFavoriteStorage.readStorage(oversized))
             assertEquals(StorageRead.Unreadable, FileFavoriteStorage.readStorage(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun readStorage_onlyNoSuchFileIsMissingWhilePermissionAndIoFailuresAreUnreadable() {
+        val dir = Files.createTempDirectory("paper-storage-attrs-fail").toFile()
+        try {
+            val file = File(dir, "favorites.v1")
+            assertEquals(
+                StorageRead.Missing,
+                FileFavoriteStorage.readStorage(file, attributes = { throw NoSuchFileException(file.path) }),
+            )
+            assertEquals(
+                StorageRead.Unreadable,
+                FileFavoriteStorage.readStorage(file, attributes = { throw AccessDeniedException(file.path) }),
+            )
+            assertEquals(
+                StorageRead.Unreadable,
+                FileFavoriteStorage.readStorage(file, attributes = { throw IOException("io failure") }),
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun maximumEncodedFavoritesListIsReadableThroughFileStorage() {
+        val dir = Files.createTempDirectory("paper-max-favorites").toFile()
+        try {
+            val favorites = (0 until FavoriteListOps.MAX_STORED).map { index ->
+                val packageEmoji = String(Character.toChars(0x1F600 + index))
+                val activityEmoji = String(Character.toChars(0x1F700 + index))
+                Favorite(
+                    packageName = packageEmoji.repeat(FavoritesCodec.MAX_IDENTIFIER_CODE_POINTS),
+                    activityName = activityEmoji.repeat(FavoritesCodec.MAX_IDENTIFIER_CODE_POINTS),
+                    label = packageEmoji.repeat(LabelSanitizer.MAX_CODE_POINTS),
+                    userSerial = Long.MAX_VALUE,
+                    isSystemApp = true,
+                )
+            }
+            val encoded = FavoritesCodec.encode(FavoritesData(initialized = true, favorites = favorites))
+            assertTrue("worst case should exceed the old 64 KiB cap", encoded.length > 64 * 1024)
+            assertTrue(
+                "encoded=${encoded.length} limit=${FileFavoriteStorage.MAX_SAVED_FILE_BYTES}",
+                encoded.length <= FileFavoriteStorage.MAX_SAVED_FILE_BYTES,
+            )
+
+            val primary = File(dir, "favorites.v1")
+            val backup = File(dir, "favorites.v1.bak")
+            assertTrue(FileFavoriteStorage.writeFiles(primary, backup, encoded))
+            val primaryRead = FileFavoriteStorage.readStorage(primary) as StorageRead.Content
+            val backupRead = FileFavoriteStorage.readStorage(backup) as StorageRead.Content
+            assertEquals(encoded, primaryRead.text)
+            assertEquals(encoded, backupRead.text)
+            val decoded = FavoritesCodec.decode(primaryRead.text) as DecodeResult.Valid
+            assertEquals(FavoriteListOps.MAX_STORED, decoded.data.favorites.size)
+            assertEquals(favorites.map { it.key }, decoded.data.favorites.map { it.key })
         } finally {
             dir.deleteRecursively()
         }
