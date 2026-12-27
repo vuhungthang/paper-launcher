@@ -96,4 +96,15 @@ object FavoriteListOps {
     ): List<Favorite> = favorites.filterNot {
         it.packageName == packageName && it.userSerial == userSerial
     }
+
+    fun removeForFullRemoval(
+        favorites: List<Favorite>,
+        packageName: String,
+        userId: Int,
+        serialForUser: (Int) -> Long?,
+    ): List<Favorite> {
+        if (userId < 0) return favorites
+        val serial = serialForUser(userId) ?: return favorites
+        return removeForPackageUser(favorites, packageName, serial)
+    }
 }

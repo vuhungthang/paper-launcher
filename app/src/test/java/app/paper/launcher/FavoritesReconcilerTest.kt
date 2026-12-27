@@ -258,4 +258,20 @@ class FavoriteListOpsTest {
             remaining.map { it.packageName to it.userSerial },
         )
     }
+
+    @Test
+    fun removeForFullRemovalDoesNothingWithoutUserIdOrMappingAndMatchesKnownUser() {
+        val list = listOf(
+            fav("pkg.a", serial = 0L),
+            fav("pkg.a", serial = 10L),
+            fav("pkg.b", serial = 0L),
+        )
+        assertEquals(list, FavoriteListOps.removeForFullRemoval(list, "pkg.a", -1) { 0L })
+        assertEquals(list, FavoriteListOps.removeForFullRemoval(list, "pkg.a", 0) { null })
+        val remaining = FavoriteListOps.removeForFullRemoval(list, "pkg.a", 0) { 0L }
+        assertEquals(
+            listOf("pkg.a" to 10L, "pkg.b" to 0L),
+            remaining.map { it.packageName to it.userSerial },
+        )
+    }
 }

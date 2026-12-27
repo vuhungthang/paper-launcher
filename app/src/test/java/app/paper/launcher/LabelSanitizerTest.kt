@@ -30,6 +30,33 @@ class LabelSanitizerTest {
     }
 
     @Test
+    fun sanitize_preservesJoinersAndHarmlessMarksWhileRemovingBidiControls() {
+        assertEquals("👩\u200D💻", LabelSanitizer.sanitize("👩\u200D💻"))
+        assertEquals("👩\u200D💻", LabelSanitizer.sanitize("\u200D👩\u200D💻"))
+        assertEquals("می\u200Cخواهم", LabelSanitizer.sanitize("می\u200Cخواهم"))
+        assertEquals(
+            "e\u0301 ❤\uFE0F",
+            LabelSanitizer.sanitize("e\u0301 \u202E❤\u2066\uFE0F\u2069\u200E"),
+        )
+    }
+
+    @Test
+    fun sanitize_capsLabelAt100CodePointsWithoutSplittingSurrogatePairs() {
+        val input = "a".repeat(99) + "😀".repeat(5)
+        val capped = LabelSanitizer.sanitize(input)
+        assertEquals(100, capped.codePointCount(0, capped.length))
+        assertEquals("a".repeat(99) + "😀", capped)
+        assertEquals(101, capped.length)
+        val codePoints = capped.codePoints().toArray()
+        assertEquals(100, codePoints.size)
+        assertEquals(0x1F600, codePoints[99])
+
+        val emoji = LabelSanitizer.sanitize("😀".repeat(120))
+        assertEquals(100, emoji.codePointCount(0, emoji.length))
+        assertEquals("😀".repeat(100), emoji)
+    }
+
+    @Test
     fun display_fallsBackToPackageWhenLabelIsBlankOrOnlyDirtyCharacters() {
         assertEquals("com.example.blank", LabelSanitizer.display("", "com.example.blank"))
         assertEquals("com.example.blank", LabelSanitizer.display(" \n\u202E\u0007 ", "com.example.blank"))
@@ -102,14 +129,16 @@ class EdgeStripGeometryTest {
         assertEquals(1700, touch.bottom)
         assertEquals(100, touch.width)
 
-        val exclusion = EdgeStripGeometry.exclusionRect(touch, 400f)
-        assertEquals(touch.left, exclusion.left)
-        assertEquals(touch.right, exclusion.right)
-        assertEquals(touch.bottom, exclusion.bottom)
-        assertEquals(400, exclusion.height)
-        assertEquals(1300, exclusion.top)
-        assertTrue(touch.contains(exclusion))
-        assertTrue(exclusion.contains(999, 1699))
+        assertEquals(touch, EdgeStripGeometry.exclusionRect(touch))
+
+        val clamped = EdgeStripGeometry.clampedExclusionRect(touch, 400f)
+        assertEquals(touch.left, clamped.left)
+        assertEquals(touch.right, clamped.right)
+        assertEquals(touch.bottom, clamped.bottom)
+        assertEquals(400, clamped.height)
+        assertEquals(1300, clamped.top)
+        assertTrue(touch.contains(clamped))
+        assertTrue(clamped.contains(999, 1699))
     }
 
     @Test
@@ -124,12 +153,13 @@ class EdgeStripGeometryTest {
         )
         assertEquals(850, touch.left)
         assertEquals(950, touch.right)
-        val exclusion = EdgeStripGeometry.exclusionRect(touch, 400f)
-        assertEquals(touch.left, exclusion.left)
-        assertEquals(touch.right, exclusion.right)
-        assertEquals(touch.top, exclusion.top)
-        assertEquals(touch.bottom, exclusion.bottom)
-        assertEquals(touch.height, exclusion.height)
+        assertEquals(touch, EdgeStripGeometry.exclusionRect(touch))
+        val clamped = EdgeStripGeometry.clampedExclusionRect(touch, 400f)
+        assertEquals(touch.left, clamped.left)
+        assertEquals(touch.right, clamped.right)
+        assertEquals(touch.top, clamped.top)
+        assertEquals(touch.bottom, clamped.bottom)
+        assertEquals(touch.height, clamped.height)
     }
 }
 

@@ -9,7 +9,10 @@ import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.FavoritesStorage
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
+import app.paper.launcher.platform.FileFavoriteStorage
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -92,12 +95,27 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun load_partialPrimaryWithReadableFavorites_keepsThemEvenIfBackupHasMore() {
+    fun load_partialPrimaryWithFewerFavorites_prefersMoreCompleteBackupAndHealsBoth() {
         val partial = FavoritesCodec.encode(FavoritesData(true, listOf(data.favorites[0]))).trimEnd('\n') +
             "\nfavorite=broken"
-        val storage = FakeStorage(primary = partial, backup = FavoritesCodec.encode(data))
+        val fullText = FavoritesCodec.encode(data)
+        val storage = FakeStorage(primary = partial, backup = fullText)
         val loaded = FavoritesRepository(storage).load()
-        assertEquals(listOf("pkg.phone"), loaded.favorites.map { it.packageName })
+        assertEquals(data.favorites, loaded.favorites)
+        assertEquals(fullText, storage.primary)
+        assertEquals(fullText, storage.backup)
+    }
+
+    @Test
+    fun load_partialPrimaryWithMoreFavoritesThanBackup_keepsPrimaryAndHealsBackup() {
+        val partial = FavoritesCodec.encode(data).trimEnd('\n') + "\nfavorite=broken"
+        val backupOnlyOne = FavoritesCodec.encode(FavoritesData(true, listOf(data.favorites[0])))
+        val storage = FakeStorage(primary = partial, backup = backupOnlyOne)
+        val loaded = FavoritesRepository(storage).load()
+        assertEquals(data.favorites, loaded.favorites)
+        val healed = FavoritesCodec.encode(data)
+        assertEquals(healed, storage.primary)
+        assertEquals(healed, storage.backup)
     }
 
     @Test
@@ -217,5 +235,35 @@ class FavoritesRepositoryTest {
         assertTrue(reloaded.initialized)
         assertTrue(reloaded.favorites.size <= FavoriteListOps.MAX_STORED)
         assertEquals(list.map { it.key }.toSet().size, reloaded.favorites.size)
+    }
+}
+
+class FileFavoriteStorageTest {
+    @Test
+    fun readCapped_readsBoundedFileAndRejectsOversizedFile() {
+        val dir = Files.createTempDirectory("paper-favorites-test").toFile()
+        try {
+            val small = File(dir, "favorites.v1")
+            val content = "paper-favorites-v1\ninitialized=1\n"
+            small.writeBytes(content.toByteArray(Charsets.UTF_8))
+            assertEquals(content, FileFavoriteStorage.readCapped(small))
+
+            val atCap = File(dir, "at-cap")
+            atCap.writeBytes(ByteArray(FileFavoriteStorage.MAX_SAVED_FILE_BYTES) { 'a'.code.toByte() })
+            assertEquals(
+                FileFavoriteStorage.MAX_SAVED_FILE_BYTES,
+                FileFavoriteStorage.readCapped(atCap)?.length,
+            )
+
+            val overCap = File(dir, "over-cap")
+            overCap.writeBytes(ByteArray(FileFavoriteStorage.MAX_SAVED_FILE_BYTES + 1) { 'a'.code.toByte() })
+            assertNull(FileFavoriteStorage.readCapped(overCap))
+
+            overCap.writeBytes(ByteArray(1025) { 'a'.code.toByte() })
+            assertNull(FileFavoriteStorage.readCapped(overCap, maxBytes = 1024))
+            assertEquals(1025, FileFavoriteStorage.readCapped(overCap, maxBytes = 1025)?.length)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

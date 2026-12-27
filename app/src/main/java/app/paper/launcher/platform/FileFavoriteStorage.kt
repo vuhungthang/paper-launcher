@@ -23,7 +23,7 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
     }
 
     private fun readFile(file: File): String? = try {
-        if (file.exists() && file.isFile) file.readText(Charsets.UTF_8) else null
+        readCapped(file)
     } catch (_: Throwable) {
         null
     }
@@ -44,6 +44,25 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
             )
         } catch (_: Throwable) {
             Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    companion object {
+        const val MAX_SAVED_FILE_BYTES = 64 * 1024
+
+        fun readCapped(file: File, maxBytes: Int = MAX_SAVED_FILE_BYTES): String? {
+            if (maxBytes < 0 || !file.exists() || !file.isFile || file.length() > maxBytes) return null
+            val bytes = ByteArray(maxBytes + 1)
+            var total = 0
+            file.inputStream().use { input ->
+                while (total < bytes.size) {
+                    val read = input.read(bytes, total, bytes.size - total)
+                    if (read < 0) break
+                    total += read
+                }
+            }
+            if (total > maxBytes) return null
+            return String(bytes, 0, total, Charsets.UTF_8)
         }
     }
 }

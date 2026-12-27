@@ -54,8 +54,8 @@ fun PaperApp(vm: LauncherViewModel) {
 
     val locale = LocalConfiguration.current.locales[0]
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
-    // One-shot wake at the next local midnight; system time/date/tick broadcasts and
-    // resume refresh handle everything else. No constantly polling timer.
+    // One-shot wake at the next local midnight; system time/date/zone/locale broadcasts
+    // and resume refresh handle everything else. No constantly polling timer.
     val currentDate = now.toLocalDate()
     val currentZone = now.zone
     LaunchedEffect(currentDate, currentZone) {
@@ -77,7 +77,6 @@ fun PaperApp(vm: LauncherViewModel) {
             }
         }
         val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)

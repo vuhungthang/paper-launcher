@@ -30,12 +30,15 @@ class FavoritesRepository(private val storage: FavoritesStorage) {
         val backup = FavoritesCodec.decode(backupText)
 
         if (primary is DecodeResult.Valid) {
-            val lostEverything = primary.skippedMalformed && primary.data.favorites.isEmpty()
-            if (lostEverything && backup is DecodeResult.Valid) {
-                heal(backup.data)
-                return FavoritesLoadOutcome.Loaded(backup.data)
-            }
             if (primary.skippedMalformed) {
+                val backupValid = backup as? DecodeResult.Valid
+                if (backupValid != null &&
+                    (backupValid.data.favorites.size > primary.data.favorites.size ||
+                        primary.data.favorites.isEmpty())
+                ) {
+                    heal(backupValid.data)
+                    return FavoritesLoadOutcome.Loaded(backupValid.data)
+                }
                 heal(primary.data)
             }
             return FavoritesLoadOutcome.Loaded(primary.data)

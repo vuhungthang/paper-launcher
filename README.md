@@ -120,10 +120,12 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   lower opacities as non-body scrubber chrome; the selected letter is full opacity (or
   accent).
 - App labels and saved labels are cleaned with `LabelSanitizer`: line breaks, tabs, control
-  characters, bidi/format controls (e.g. U+202E, U+2066–2069), zero-width characters and
-  lone surrogates are removed or turned into single spaces, whitespace is collapsed, and a
-  blank result falls back to the package name. Emoji, CJK and accented letters are
-  preserved.
+  characters, bidi overrides/isolates and format controls other than U+200C/U+200D, zero-
+  width characters such as U+200B, and lone surrogates are removed or turned into single
+  spaces. U+200D (ZWJ) and U+200C (ZWNJ) are kept so joined emoji and cursive scripts stay
+  intact, harmless combining and variation marks are kept, whitespace is collapsed, labels
+  are capped at 100 code points without splitting a surrogate pair, and a blank result
+  falls back to the package name. Emoji, CJK and accented letters are preserved.
 
 ## Requirements 1–12: how they are met
 
@@ -135,13 +137,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    `BackHandler` is always enabled: Back closes the topmost overlay/picker/options/all-apps
    or search step and on plain home consumes and does nothing.
 2. **Home screen.** Weekday + month/day come from `java.time` with the current `Locale`,
-   updated by system broadcasts (`TIME_TICK`, `TIME_CHANGED`, `TIMEZONE_CHANGED` — which
-   clears the cached default zone — `DATE_CHANGED`, `LOCALE_CHANGED`), on resume, and by a
-   single one-shot scheduled wake at the next local midnight (`DateFormatting.
-   millisUntilNextMidnight`); there is no polling loop. Both the home and all-apps screens
-   read the same labels state, so the date rolls over on both after midnight. Mark is a
-   Compose vector path from the design SVG. Favorites are text only, no icons/dividers. No
-   unread dot.
+   updated by system broadcasts (`TIME_CHANGED`, `TIMEZONE_CHANGED` — which clears the
+   cached default zone — `DATE_CHANGED`, `LOCALE_CHANGED`), on resume, and by a single
+   one-shot scheduled wake at the next local midnight
+   (`DateFormatting.millisUntilNextMidnight`); there is no per-minute broadcast and no
+   polling loop. Both the home and all-apps screens read the same labels state, so the
+   date rolls over on both after midnight. Mark is a Compose vector path from the design
+   SVG. Favorites are text only, no icons/dividers. No unread dot.
 3. **Favorites.** First run seeds up to six defaults from installed launcher activities in
    the main profile. Resolution is layered: Android role/default intents and launcher
    categories are resolved on the device first (`LauncherApps.resolveActivity` /
@@ -194,11 +196,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    the right end inset (8 dp clear of the 52 dp touch strip) and all-apps content ends
    64 dp before it, so long favourite names never lose taps to the strip.
 5. **Gesture navigation.** See the dedicated section below for the exact working area.
-   Vertical scrubs from the right edge do not trigger Back; a 52 dp × 200 dp exclusion
-   rectangle is aligned with the bottom of the strip's touch area; the strip also accepts
-   starts just inside the system back inset; Back on home is consumed; a cancelled scrub
-   leaves the all-apps list open. Works with 3-button navigation (no edge Back gesture
-   there; the full strip works).
+   Vertical scrubs from the right edge do not trigger Back: the full strip touch area
+   (52 dp × the strip's vertical bounds) is requested as the gesture exclusion rectangle,
+   because Android's 200 dp vertical cap does not apply to home activity windows. If a
+   system does apply the cap (when Paper is not the home window or on an OEM build), the
+   bottom 200 dp is what remains. The strip also accepts starts just inside the system
+   back inset; Back on home is consumed; a cancelled scrub leaves the all-apps list open.
+   Works with 3-button navigation (no edge Back gesture there; the full strip works).
 6. **All apps and search.** Swipe up on the home background opens all apps (the date block
    is also an accessible "Open all apps" button). Search is an inline field below the
    compact date; matching ignores case, accents, combining forms and extra whitespace
@@ -231,9 +235,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    **Change default home app** (`Settings.ACTION_HOME_SETTINGS` with a fallback to
    `Settings.ACTION_SETTINGS`). No other settings exist.
 9. **Look.** Follows `design/README.md` and the PNGs (see Look and layout above).
-   Newsreader and Inter are bundled as variable TTFs with explicit `FontVariation`
-   weight/optical-size settings for every declared weight and their OFL texts in
-   `assets/licenses/`. Edge to edge with readable system bar icons in all four looks; real
+   Newsreader and Inter are bundled as static TTFs, one file per weight/style actually
+   used (Inter 400/450/500/600/700; Newsreader normal 400/450, italic 400), instanced from
+   the official OFL variable fonts with fontTools and carrying no variation tables; their
+   OFL texts are in `assets/licenses/`. Edge to edge with readable system bar icons in all
+   four looks; real
    insets avoid the camera hole and gesture bar; nothing is faked or drawn over them.
    `res/xml/data_extraction_rules.xml` excludes all nine backup domains (`root`, `file`,
    `database`, `sharedpref`, `external`, `device_root`, `device_file`, `device_database`,
@@ -281,28 +287,33 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   the 412 × 915.6 dp reference screen, x = 360–412 dp, y = 90–825.6 dp, shifted left by any
   display-cutout / navigation-bar end inset in landscape. The visible strip is 44.2 dp wide
   right-aligned inside that touch area.
-- **System gesture exclusion rectangle:** the bottom 200 dp of that same touch area, with
-  identical left/right/bottom edges (on the reference screen x = 360–412 dp,
-  y = 625.6–825.6 dp — roughly the last seven letters, S–Z on a 26-letter strip or R–Z
-  with `#`). Both rectangles are produced by `EdgeStripGeometry` from the same inputs and
-  covered by `EdgeStripGeometryTest`. Android caps vertical gesture exclusion to 200 dp per
-  edge and keeps the bottom portion when a taller rectangle is clamped (AOSP
-  `DisplayContent.addToGlobalAndConsumeLimit`); requesting that exact region keeps the
-  behaviour deterministic. Because exclusion is confined to this bottom 200 dp, the rest
-  of the right edge is not excluded.
+- **System gesture exclusion rectangle:** the full touch area, with identical
+  left/right/top/bottom edges (on the reference screen x = 360–412 dp,
+  y = 90–825.6 dp). `EdgeStripGeometry.exclusionRect` returns that full rectangle and
+  `EdgeStripGeometryTest` covers it. `View.setSystemGestureExclusionRects` documents that
+  the 200 dp limit on vertical gesture exclusion "does not apply while the navigation bar
+  is stickily hidden, nor to the input method and home activity", and AOSP exempts home
+  activity windows from the clamp. As the default home app Paper therefore requests the
+  whole strip, so horizontal jitter anywhere along a scrub is protected from Back. If
+  Paper's activity is not the home window (another launcher is default) and a system
+  applies the 200 dp cap, AOSP keeps the bottom 200 dp of the requested rectangle;
+  `EdgeStripGeometry.clampedExclusionRect` computes that bottom-200 dp fallback, also
+  covered by `EdgeStripGeometryTest`.
 - **Vertical scrubs:** a vertical slide anywhere in the strip does not trigger Back.
   Android's edge-back handler cancels its own gesture as soon as vertical movement wins
   over horizontal movement before its slop is crossed (AOSP `EdgeBackGestureHandler`), so
   it never pilfers the touch; our handler consumes the stream and scrubs. A scrub cancelled
-  because a horizontal Back gesture did win is delivered by Compose as a synthetic
-  all-pointers-up event: the loop breaks before updating the letter or emitting a haptic,
-  `finally` ends the scrub, and the next down starts fresh. Slight horizontal jitter is
-  only protected inside the excluded 200 dp rectangle.
-- **Where Back still works:** the left edge everywhere; the right edge above the excluded
-  bottom 200 dp (roughly A–R) for horizontal swipes (on home Back is a no-op; in all-apps
-  it returns home); and the system Back button in 3-button navigation. Inside the excluded
-  bottom 200 dp on the right edge, a horizontal swipe is delivered to Paper and used for
-  the scrub, so Back is suppressed there.
+  because a horizontal Back gesture did win is delivered by Compose 1.8.2 as a synthetic
+  cancel event with all previously pressed pointers released (`pressed = false`,
+  `previousPressed = true`, same position/time); the loop breaks before updating the letter
+  or emitting a haptic, `finally` ends the scrub, and the next down starts fresh. Slight
+  horizontal jitter is protected across the whole strip.
+- **Where Back still works:** the left edge everywhere; the right edge outside the strip's
+  vertical bounds (the top margin above the strip and the bottom margin / gesture-bar area
+  below it) for horizontal swipes (on home Back is a no-op; in all-apps it returns home);
+  and the system Back button in 3-button navigation. Inside the strip's vertical bounds on
+  the right edge, a horizontal swipe is delivered to Paper and used for the scrub, so Back
+  is suppressed there.
 - **3-button navigation:** there is no edge Back gesture; the full-height strip (52 dp ×
   strip bounds) works normally, and Back button presses go through the same `BackHandler`
   (closes overlays, returns from all-apps/search, does nothing on plain home).
@@ -345,22 +356,59 @@ Facts verified against AOSP/docs and reflected in the code:
 ## Fonts and licenses
 
 Android cannot load woff2, so the official Google Fonts repository TTF files were
-downloaded, bundled and their OFL texts included in the APK (`assets/licenses/`):
+downloaded and their OFL texts included in the APK (`assets/licenses/`). Compose 1.8.2's
+resource-font path (`AndroidFontLoader_androidKt` -> `ResourcesCompat.getFont(context,
+resId)` -> `Resources.getFont(resId)`) ignores `FontVariation`/variation settings entirely,
+so variable TTFs would always render their default instance (weight 400). The bundled
+fonts are therefore static instances generated from the official variable sources with
+fontTools 4.69.1 `varLib.instancer`, pinning `wght` to each used weight and `opsz` to 27
+(Inter) or 44 (Newsreader). The pinned fonts have no variation tables (`fvar`, `gvar`,
+`avar`, `HVAR`, `MVAR`, `cvar` are absent) and `OS/2.usWeightClass` is set to each weight.
+`PaperFonts` maps each used weight/style to its static file. `BundledFontTest` checks the
+weight classes, absence of variation tables, distinct glyph advance widths, the static
+family mapping and the OFL texts.
 
-| Bundled file | Source URL | SHA-256 |
+Source variable fonts from Google Fonts (provenance, not shipped):
+
+| Source file | Source URL | SHA-256 |
 |---|---|---|
-| `res/font/inter_vf.ttf` (Inter variable `opsz,wght`) | <https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf> | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` |
-| `res/font/newsreader_vf.ttf` (Newsreader variable `wght,opsz`) | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf> | `8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1` |
-| `res/font/newsreader_italic_vf.ttf` (Newsreader Italic variable) | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/Newsreader-Italic%5Bopsz%2Cwght%5D.ttf> | `796668611f80b64d5adf182fde3b6f29ed83b4e7cbec7b96937e84ac01364792` |
+| `Inter[opsz,wght].ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf> | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` |
+| `Newsreader[opsz,wght].ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf> | `8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1` |
+| `Newsreader-Italic[opsz,wght].ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/Newsreader-Italic%5Bopsz%2Cwght%5D.ttf> | `796668611f80b64d5adf182fde3b6f29ed83b4e7cbec7b96937e84ac01364792` |
+
+Generated static files shipped in `res/font/` (OFL 1.1 derivatives; `wght`/`opsz` pinned):
+
+| Bundled file | Instance | SHA-256 |
+|---|---|---|
+| `inter_400.ttf` | Inter `wght=400 opsz=27` | `60c6188ce3c4f9ae0ac65104b1bdc3f784d6a2e665bf19fb901d2ee943532dad` |
+| `inter_450.ttf` | Inter `wght=450 opsz=27` | `06bf404daf18a9c17e002b4f27fd1380610d885c7e7b45b676e7e17747035ac2` |
+| `inter_500.ttf` | Inter `wght=500 opsz=27` | `e8532414885f5514429ace61c4bbd9ca7663f09b00d37d3ee23bf3fd19681e3b` |
+| `inter_600.ttf` | Inter `wght=600 opsz=27` | `69694df68442c0c2bc87ea2a1390a96fa9b33a32a3c8d4c0b09db5dd7b05244e` |
+| `inter_700.ttf` | Inter `wght=700 opsz=27` | `1943e0182fe1db226f8868bc0573e1c89bdfb36ccb4d75bafc96261bec56cfe2` |
+| `newsreader_400.ttf` | Newsreader `wght=400 opsz=44` | `7c94aa6b7aecc84594307e253090a3d559d2086810310ed91591f6158e8618d6` |
+| `newsreader_450.ttf` | Newsreader `wght=450 opsz=44` | `ed27b8faf682126eba10616a3f6cf92fcadf4413014c9ac9f09798c54b7a42f3` |
+| `newsreader_italic_400.ttf` | Newsreader Italic `wght=400 opsz=44` | `3e241aafbb6c238d7a29a3d5b3ab1e8fcb7c76c9fe7870db5c20e6c7568d18fc` |
+
+Generation commands (run from a temp directory with fontTools 4.69.1):
+
+```bash
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=400 opsz=27 -o inter_400.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=450 opsz=27 -o inter_450.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=500 opsz=27 -o inter_500.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=600 opsz=27 -o inter_600.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=700 opsz=27 -o inter_700.ttf
+python3 -m fontTools.varLib.instancer 'Newsreader[opsz,wght].ttf' wght=400 opsz=44 -o newsreader_400.ttf
+python3 -m fontTools.varLib.instancer 'Newsreader[opsz,wght].ttf' wght=450 opsz=44 -o newsreader_450.ttf
+python3 -m fontTools.varLib.instancer 'Newsreader-Italic[opsz,wght].ttf' wght=400 opsz=44 -o newsreader_italic_400.ttf
+```
+
+Both families are SIL Open Font License 1.1. The OFL texts (unchanged) are bundled in the
+APK:
+
+| Bundled license | Source URL | SHA-256 |
+|---|---|---|
 | `assets/licenses/OFL-Inter.txt` | <https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt> | `5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57` |
 | `assets/licenses/OFL-Newsreader.txt` | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/OFL.txt> | `fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8` |
-
-Both families are SIL Open Font License 1.1. The variable files contain `wght` and `opsz`
-axes; `PaperFonts` passes explicit `FontVariation.weight(...)` and
-`FontVariation.Setting("opsz", ...)` settings for every declared Inter weight
-(400/450/500/600/700) and Newsreader weight/style (normal 400/450/500, italic 400/450), so
-the bundled weights really render differently. `BundledFontTest` parses the TTF `fvar`
-tables, checks the OFL texts, and checks those explicit settings exist.
 
 ## Robustness and data safety
 
@@ -387,9 +435,13 @@ tables, checks the OFL texts, and checks those explicit settings exist.
   the launcher was not running stays saved and hidden.
 - **Atomic + dual copy**: writes go to a temp file, `fd.sync()`, then atomic move
   (`Files.move(..., ATOMIC_MOVE)` with fallback) to the primary and again to the backup.
-  Reads try primary then backup; recovery from backup (or a cleaned partial primary) heals
-  both copies. Storage errors are caught. A valid clean empty primary is preferred over an
-  old backup so removed favorites are not resurrected. Read failures are reported as
+  Reads are capped at 64 KiB per file; an oversized or unreadable file is treated as
+  missing so the backup or safe empty fallback is used. Reads try primary then backup;
+  recovery from backup (or a cleaned partial primary) heals both copies. When a partial
+  primary has fewer readable favorites than a valid backup, the more complete backup is
+  chosen and written to both; when the partial primary has at least as many, it wins and is
+  written to both. Storage errors are caught. A valid clean empty primary is preferred over
+  an old backup so removed favorites are not resurrected. Read failures are reported as
   `FavoritesLoadOutcome.ReadFailed` and retried three times before a safe empty fallback;
   save exceptions are contained per queued save.
 - **Launch failure**: `LauncherApps.startMainActivity` failures (gone, disabled, paused
@@ -406,7 +458,8 @@ app/src/main/java/app/paper/launcher/
   model/AppEntry.kt               AppKey, AppEntry, Favorite (plain data; sanitized displayLabel)
   core/                           pure Kotlin, JVM unit-tested:
     TextNormalizer.kt               lowercase + Unicode decomposition + special Latin map
-    LabelSanitizer.kt               strips controls/bidi/newlines, collapses spaces, fallback
+    LabelSanitizer.kt               strips controls/bidi/newlines, keeps ZWJ/ZWNJ, caps 100
+                                    code points, collapses spaces, fallback
     AppAlphabet.kt                  base letter, sort, sections, `#` handling, strip letters,
                                     target-section selection, LetterStripGeometry
     AppSearch.kt                    case/accent/whitespace-insensitive label filter
@@ -414,36 +467,36 @@ app/src/main/java/app/paper/launcher/
     FavoriteListOps.kt              visible cap 6, stored bound 12, add/remove/replace/move/
                                     toggle, full-removal package+user removal
     FavoritesCodec.kt               tolerant versioned Base64 line codec (cap 12, sanitizes)
-    FavoritesRepository.kt          primary/backup fallback + healing + loadOutcome
+    FavoritesRepository.kt          primary/backup fallback + more-complete-copy healing
     FavoritesReconciler.kt          visible / hidden in place / confirmed full removal
     HomeMetrics.kt                  home reference metrics (561.6–561.8 dp as computed)
-    EdgeStripGeometry.kt            aligned touch area + bottom-200dp exclusion rectangle
+    EdgeStripGeometry.kt            aligned touch area, full-strip exclusion, clamped fallback
     EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
     StyleSetting.kt                 Mono/Paper + DateFormatting + one-shot midnight delay + Motion
     Contrast.kt                     WCAG contrast helpers
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
                                     suspension checks, launch/app info, user id→serial
-    FileFavoriteStorage.kt          atomic dual-file storage
+    FileFavoriteStorage.kt          atomic dual-file storage, 64 KiB capped reads
   ui/
     LauncherViewModel.kt            state, IO coroutines, ordered save queue, pending edits,
                                     full-removal matching, callbacks/broadcasts, actions
-    PaperTheme.kt                   four looks, variable font families with explicit variations
-    PaperApp.kt                     edge-to-edge, system bars, date broadcasts/one-shot midnight,
-                                    back handling, overlays
+    PaperTheme.kt                   four looks, static font families per used weight
+    PaperApp.kt                     edge-to-edge, system bars, date broadcasts (no TIME_TICK),
+                                    one-shot midnight, back handling, overlays
     Components.kt                   insets, mark, grain, date header, actions, search, message
     HomeScreen.kt                   home layout, swipe up / long-press empty space
     AllAppsScreen.kt                compact date, search, grouped LazyColumn, scroll-to-letter
-    AlphabetOverlay.kt              strip touch area, exclusion rect, haptics, fading strip
+    AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 101 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 107 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (101 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (107 tests per
 variant, JUnit 4):
 
 - `AppAlphabetTest` (11): normalization incl. combining Éclair and Vietnamese, sorting,
@@ -455,8 +508,9 @@ variant, JUnit 4):
   state is known and the app is not a system app.
 - `AppSearchTest` (9): case/accent/combining/Vietnamese, digits, emoji, blank-label package
   fallback, duplicate Notes, empty query, whitespace, no match.
-- `BundledFontTest` (3): TTF `fvar` axes for Inter/Newsreader/italic, explicit
-  `FontVariation` settings for every declared weight, bundled OFL texts.
+- `BundledFontTest` (4): static TTF `OS/2` weight classes, absence of variation tables,
+  distinct glyph advance widths per weight/italic, static `PaperTheme` mapping, bundled
+  OFL texts.
 - `DateFormattingTest` (6): weekday/month formatting, timezone crossing midnight, date
   boundary at midnight, exact one-shot next-midnight delay, locale, leap day.
 - `DefaultFavoritesTest` (10): Pixel-like defaults, resolved role/intent/category hints win
@@ -465,11 +519,12 @@ variant, JUnit 4):
   duplicates, never over six.
 - `EdgeScrubControllerTest` (2): down/move/up changes only on letter change, cancel ends
   without change and the next scrub works fresh.
-- `EdgeStripGeometryTest` (2): touch area and exclusion rect share left/right/bottom,
-  exclusion stays inside touch and is clamped to touch height, end inset shifts both.
-- `FavoriteListOpsTest` (7): six-visible cap, hidden favorite does not block adding,
+- `EdgeStripGeometryTest` (2): touch area and full exclusion rect are identical,
+  clamped fallback shares left/right/bottom and stays inside touch and is clamped to touch
+  height, end inset shifts both.
+- `FavoriteListOpsTest` (8): six-visible cap, hidden favorite does not block adding,
   toggle/full semantics, stored bound 12 prunes only hidden never visible, remove/move,
-  replace/dedupe, package+user removal.
+  replace/dedupe, package+user removal, full-removal no-op when user id is absent/unknown.
 - `FavoritesCodecTest` (15): round-trip, empty list, missing/blank/wrong-type/truncated
   header invalid, truncated files keep earlier readable entries, unknown/malformed lines
   skipped, negative user ids rejected, dirty labels cleaned without corrupting lines,
@@ -479,16 +534,21 @@ variant, JUnit 4):
   returns, unavailable/updating/suspended hidden not lost, at most six visible with
   overflow hidden then returning, confirmed full removal removes only that favorite, work
   serial matching, empty.
-- `FavoritesRepositoryTest` (14): missing storage, save/load, wrong-type primary fallback +
-  heal, truncated primary fallback, partial primary keeps readable favorites, clean empty
-  primary not overwritten, both damaged, missing primary, throwing read then later load
-  works, read-failure outcome retry, save exception then later save works, clamp at 12 and
-  keep hidden entries, drops negative user ids, edit sequence persists across instances.
+- `FileFavoriteStorageTest` (1): capped file read accepts a bounded file (including exact
+  64 KiB), rejects a file over 64 KiB and respects a smaller test cap.
+- `FavoritesRepositoryTest` (15): missing storage, save/load, wrong-type primary fallback +
+  heal, truncated primary fallback, partial primary with a more complete backup prefers the
+  backup and heals both, partial primary richer than backup keeps primary and heals backup,
+  clean empty primary not overwritten, both damaged, missing primary, throwing read then
+  later load works, read-failure outcome retry, save exception then later save works, clamp
+  at 12 and keep hidden entries, drops negative user ids, edit sequence persists across
+  instances.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
-- `LabelSanitizerTest` (4): line breaks/controls/bidi/whitespace, emoji/CJK/accents
-  preserved, blank/control-only label falls back to package name, sanitized labels drive
-  alphabet/search.
+- `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents
+  preserved, ZWJ/ZWNJ and harmless marks preserved while bidi controls are removed, labels
+  capped at 100 code points without splitting surrogate pairs, blank/control-only label
+  falls back to package name, sanitized labels drive alphabet/search.
 - `ContrastTest` (3), `MotionTest` (1), `StyleSettingTest` (1).
 
 ## Not verified without a device
@@ -497,11 +557,11 @@ Per the assignment, no emulator/device was started, stopped or connected during 
 The following are covered by code review, unit tests and lint only and should be checked on
 the Pixel 7 in the later device step:
 
-- Real rendering of the four looks against the design PNGs (variable-weight appearance,
-  optical sizing, letter placement, spacing and Paper grain visibility).
-- Gesture navigation behaviour and the exact behaviour of the bottom 200 dp exclusion
-  rectangle (AOSP exempts home-activity windows from the clamp, while we request only the
-  200 dp region), vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
+- Real rendering of the four looks against the design PNGs (static-weight appearance,
+  letter placement, spacing and Paper grain visibility).
+- Gesture navigation behaviour with the full-strip exclusion rectangle (the documented
+  home-activity exemption from the 200 dp cap and the fallback bottom-200 dp clamp),
+  vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions, 200% font
   scaling, rotation, small-screen and landscape/multi-window layouts, cutout insets.
 - Live package install/remove/update/disable/suspend broadcasts, paused work profile,

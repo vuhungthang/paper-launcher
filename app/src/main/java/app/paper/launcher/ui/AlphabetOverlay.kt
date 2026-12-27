@@ -69,7 +69,6 @@ fun EdgeAlphabetOverlay(
         val stripHeightPx = with(density) { stripHeight.toPx() }
         val touchWidthPx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
         val endInsetPx = with(density) { endInset.toPx() }
-        val exclusionHeightPx = with(density) { EXCLUSION_HEIGHT.toPx() }
         val viewWidthPx = with(density) { maxWidth.roundToPx() }
         val viewHeightPx = with(density) { maxHeight.roundToPx() }
         val touchRect = remember(
@@ -89,8 +88,8 @@ fun EdgeAlphabetOverlay(
                 endInsetPx = endInsetPx,
             )
         }
-        val exclusionRect = remember(touchRect, exclusionHeightPx) {
-            EdgeStripGeometry.exclusionRect(touchRect, exclusionHeightPx)
+        val exclusionRect = remember(touchRect) {
+            EdgeStripGeometry.exclusionRect(touchRect)
         }
         val active = vm.menuTarget == null && !vm.showOptions && vm.picker == null
 
@@ -235,5 +234,3 @@ private fun AlphabetStrip(
 private fun tickHaptic(view: View) {
     runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
 }
-
-private val EXCLUSION_HEIGHT = 200.dp

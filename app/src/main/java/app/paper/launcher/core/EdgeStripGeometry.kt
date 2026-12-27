@@ -30,15 +30,21 @@ object EdgeStripGeometry {
     }
 
     /**
-     * The system caps gesture exclusion to 200dp vertically per edge. We request the
-     * bottom part of the touch area (aligned with its left/right/bottom edges), so the
-     * exclusion rectangle is deterministic and always inside the strip's touch area.
+     * We request the whole touch area as exclusion. Android's 200dp vertical cap on
+     * gesture exclusion rects does not apply to home activity windows, so as the default
+     * home app the full strip is protected from Back.
      */
-    fun exclusionRect(
+    fun exclusionRect(touch: PixelRect): PixelRect = touch
+
+    /**
+     * Bottom slice a system 200dp vertical clamp would retain if it applies (for example
+     * when Paper is launched while another app is the default home, or on an OEM build).
+     */
+    fun clampedExclusionRect(
         touch: PixelRect,
-        exclusionHeightPx: Float,
+        maxHeightPx: Float,
     ): PixelRect {
-        val cappedHeight = exclusionHeightPx.toInt().coerceAtLeast(0).coerceAtMost(touch.height)
+        val cappedHeight = maxHeightPx.toInt().coerceAtLeast(0).coerceAtMost(touch.height)
         return PixelRect(
             left = touch.left,
             top = touch.bottom - cappedHeight,

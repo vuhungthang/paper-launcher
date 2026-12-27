@@ -1,12 +1,10 @@
 package app.paper.launcher.ui
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -117,42 +115,19 @@ object PaperLooks {
     }
 }
 
-@OptIn(ExperimentalTextApi::class)
 object PaperFonts {
-    private fun interFont(weight: Int): Font = Font(
-        resId = R.font.inter_vf,
-        weight = FontWeight(weight),
-        style = FontStyle.Normal,
-        variationSettings = FontVariation.Settings(
-            FontVariation.weight(weight),
-            FontVariation.Setting("opsz", 27f),
-        ),
-    )
-
-    private fun newsreaderFont(weight: Int, style: FontStyle): Font = Font(
-        resId = if (style == FontStyle.Italic) R.font.newsreader_italic_vf else R.font.newsreader_vf,
-        weight = FontWeight(weight),
-        style = style,
-        variationSettings = FontVariation.Settings(
-            FontVariation.weight(weight),
-            FontVariation.Setting("opsz", 44f),
-        ),
-    )
-
     val Inter: FontFamily = FontFamily(
-        interFont(400),
-        interFont(450),
-        interFont(500),
-        interFont(600),
-        interFont(700),
+        Font(R.font.inter_400, FontWeight(400)),
+        Font(R.font.inter_450, FontWeight(450)),
+        Font(R.font.inter_500, FontWeight(500)),
+        Font(R.font.inter_600, FontWeight(600)),
+        Font(R.font.inter_700, FontWeight(700)),
     )
 
     val Newsreader: FontFamily = FontFamily(
-        newsreaderFont(400, FontStyle.Normal),
-        newsreaderFont(450, FontStyle.Normal),
-        newsreaderFont(500, FontStyle.Normal),
-        newsreaderFont(400, FontStyle.Italic),
-        newsreaderFont(450, FontStyle.Italic),
+        Font(R.font.newsreader_400, FontWeight(400), FontStyle.Normal),
+        Font(R.font.newsreader_450, FontWeight(450), FontStyle.Normal),
+        Font(R.font.newsreader_italic_400, FontWeight(400), FontStyle.Italic),
     )
 }
 

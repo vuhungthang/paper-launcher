@@ -308,12 +308,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // Package broadcasts carry the user id in the platform-only int extra
         // EXTRA_USER_HANDLE ("android.intent.extra.user_handle").
         val userId = runCatching { intent.getIntExtra(EXTRA_USER_HANDLE, -1) }.getOrDefault(-1)
-        val serial = if (userId >= 0) {
-            repo.serialForUserId(userId)
-        } else {
-            repo.mainUserSerial()
-        } ?: return
-        updateFavorites { list -> FavoriteListOps.removeForPackageUser(list, pkg, serial) }
+        if (userId < 0) return
+        updateFavorites { list ->
+            FavoriteListOps.removeForFullRemoval(list, pkg, userId) { repo.serialForUserId(it) }
+        }
     }
 
     fun onActivityResumed() {
