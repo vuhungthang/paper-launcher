@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
@@ -196,6 +197,17 @@ object PaperType {
         mode = LineHeightStyle.Mode.Fixed,
     )
 
+    /**
+     * Scales a base text size in rendered pixels, then converts the target back with the
+     * active density/font-scale converter. This keeps 0.8x meaning 0.8x pixels even when
+     * Android applies non-linear large-text scaling; factor 1 keeps the original exactly.
+     */
+    fun fittedSp(density: Density, baseSp: Float, fitFactor: Float): Float {
+        if (fitFactor == 1f) return baseSp
+        val basePx = with(density) { baseSp.sp.toPx() }
+        return with(density) { (basePx * fitFactor).toSp().value }
+    }
+
     // 1.14em at 35.1sp is 105.04px at 420dpi; Compose rounds line boxes up, so trim
     // 0.02sp to keep the home date at the design's 105px line box.
     private fun dateLineHeight(size: Float) = (size * 1.14f - 0.02f).sp
@@ -224,11 +236,16 @@ object PaperType {
         color = look.ink,
     )
 
-    fun app(look: PaperLook, size: Float, alpha: Float = 1f): TextStyle = TextStyle(
+    fun app(
+        look: PaperLook,
+        size: Float,
+        alpha: Float = 1f,
+        lineHeightSp: Float? = null,
+    ): TextStyle = TextStyle(
         fontFamily = PaperFonts.Inter,
         fontWeight = FontWeight(look.appWeight),
         fontSize = size.sp,
-        lineHeight = (size * 1.15f).sp,
+        lineHeight = (lineHeightSp ?: (size * 1.15f)).sp,
         letterSpacing = look.appTrackingEm.em,
         color = look.ink.copy(alpha = alpha),
     )
@@ -258,10 +275,11 @@ object PaperType {
         weight: Int = 400,
         role: LetteringRole = LetteringRole.WORD,
         lineHeightSp: Float? = null,
+        resolvedSizeSp: Float? = null,
         textAlign: TextAlign = TextAlign.Start,
     ): TextStyle {
         val metrics = LetteringPolicy.metrics(style)
-        val scaledSize = size * LetteringPolicy.scale(style, role)
+        val scaledSize = resolvedSizeSp ?: (size * LetteringPolicy.scale(style, role))
         return TextStyle(
             fontFamily = PaperFonts.lettering(style),
             fontWeight = FontWeight(weight),

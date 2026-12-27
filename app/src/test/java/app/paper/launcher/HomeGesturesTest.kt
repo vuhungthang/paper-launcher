@@ -17,6 +17,66 @@ class HomeGesturesTest {
     }
 
     @Test
+    fun headerTapRequiresCleanSingleFingerReleaseInsideBounds() {
+        assertTrue(
+            HomeGestures.headerTapReleaseAllowed(
+                longPressFired = false,
+                consumed = false,
+                movedBeyondSlop = false,
+                inBounds = true,
+                otherPointerPressed = false,
+            ),
+        )
+        // Second finger went down.
+        assertFalse(
+            HomeGestures.headerTapReleaseAllowed(
+                longPressFired = false,
+                consumed = false,
+                movedBeyondSlop = false,
+                inBounds = true,
+                otherPointerPressed = true,
+            ),
+        )
+        // Release itself moved beyond the touch slop / outside bounds / consumed.
+        assertFalse(
+            HomeGestures.headerTapReleaseAllowed(
+                longPressFired = false,
+                consumed = false,
+                movedBeyondSlop = true,
+                inBounds = true,
+                otherPointerPressed = false,
+            ),
+        )
+        assertFalse(
+            HomeGestures.headerTapReleaseAllowed(
+                longPressFired = false,
+                consumed = false,
+                movedBeyondSlop = false,
+                inBounds = false,
+                otherPointerPressed = false,
+            ),
+        )
+        assertFalse(
+            HomeGestures.headerTapReleaseAllowed(
+                longPressFired = false,
+                consumed = true,
+                movedBeyondSlop = false,
+                inBounds = true,
+                otherPointerPressed = false,
+            ),
+        )
+        assertFalse(
+            HomeGestures.headerTapReleaseAllowed(
+                longPressFired = true,
+                consumed = false,
+                movedBeyondSlop = false,
+                inBounds = true,
+                otherPointerPressed = false,
+            ),
+        )
+    }
+
+    @Test
     fun favoritesScrollOnlyEnabledWhenContentOverflowIsKnown() {
         assertFalse(HomeGestures.favoritesScrollEnabled(0))
         assertFalse(HomeGestures.favoritesScrollEnabled(Int.MAX_VALUE))

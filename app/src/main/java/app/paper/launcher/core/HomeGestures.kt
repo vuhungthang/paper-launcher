@@ -17,6 +17,18 @@ object HomeGestures {
     fun headerAction(longPress: Boolean): HeaderAction =
         if (longPress) HeaderAction.OPEN_OPTIONS else HeaderAction.OPEN_ALL_APPS
 
+    fun headerTapReleaseAllowed(
+        longPressFired: Boolean,
+        consumed: Boolean,
+        movedBeyondSlop: Boolean,
+        inBounds: Boolean,
+        otherPointerPressed: Boolean,
+    ): Boolean = !longPressFired &&
+        !consumed &&
+        !movedBeyondSlop &&
+        inBounds &&
+        !otherPointerPressed
+
     fun favoritesScrollEnabled(maxScrollPx: Int): Boolean =
         maxScrollPx in 1 until Int.MAX_VALUE
 

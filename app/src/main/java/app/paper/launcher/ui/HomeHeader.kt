@@ -63,6 +63,7 @@ import app.paper.launcher.core.LetteringPolicy
 import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.MonthGrid
+import app.paper.launcher.core.PenCircleGeometry
 import app.paper.launcher.core.TimeWords
 import app.paper.launcher.core.WeekRow
 import app.paper.launcher.platform.AndroidDatePatternProvider
@@ -78,12 +79,20 @@ internal data class HomeHeaderState(
     val lettering: LetteringStyle,
     val dayNumberFitFactor: Float,
     val cellWidthPx: Float,
+    val weekCirclePlan: PenCircleGeometry.Radii?,
+    val monthCirclePlan: PenCircleGeometry.Radii?,
     val digitalText: String,
     val shortDate: String,
     val weekRow: WeekRow,
     val monthGrid: MonthGrid,
     val wordsReservedHeightDp: Float,
     val digitalReservedHeightDp: Float,
+)
+
+private data class CircleFitResult(
+    val fitFactor: Float,
+    val weekPlan: PenCircleGeometry.Radii?,
+    val monthPlan: PenCircleGeometry.Radii?,
 )
 
 private fun digitalStyle(
@@ -199,21 +208,38 @@ private fun weekDayStyle(
     today: Boolean,
     lettering: LetteringStyle,
     fitFactor: Float,
+    density: Density,
 ): TextStyle {
     if (lettering != LetteringStyle.PRINT) {
+        val metrics = LetteringPolicy.metrics(lettering)
+        val baseSize = if (compact) 15.0f else 16.0f
+        val baseSp = baseSize * LetteringPolicy.scale(lettering, LetteringRole.DIGIT)
+        val targetSp = PaperType.fittedSp(density, baseSp, fitFactor)
+        val targetLineSp = PaperType.fittedSp(
+            density,
+            baseSp * metrics.lineHeightFactor,
+            fitFactor,
+        )
         return PaperType.lettering(
             look = look,
             style = lettering,
-            size = (if (compact) 15.0f else 16.0f) * fitFactor,
+            size = baseSize,
             alpha = if (today) {
                 1f
             } else {
                 LetteringPolicy.secondaryInkAlpha(lettering, PaperLooks.secondaryInkAlpha)
             },
             role = LetteringRole.DIGIT,
+            lineHeightSp = targetLineSp,
+            resolvedSizeSp = targetSp,
         )
     }
-    val base = PaperType.app(look, (if (compact) 15.0f else 16.0f) * fitFactor).copy(
+    val baseSize = if (compact) 15.0f else 16.0f
+    val base = PaperType.app(
+        look,
+        PaperType.fittedSp(density, baseSize, fitFactor),
+        lineHeightSp = PaperType.fittedSp(density, baseSize * 1.15f, fitFactor),
+    ).copy(
         fontFeatureSettings = "tnum",
         textAlign = TextAlign.Start,
     )
@@ -268,26 +294,41 @@ private fun monthDayStyle(
     today: Boolean,
     lettering: LetteringStyle,
     fitFactor: Float,
+    density: Density,
 ): TextStyle {
     if (lettering != LetteringStyle.PRINT) {
+        val baseSize = if (compact) 12.5f else 13.5f
+        val baseSizeSp = baseSize * LetteringPolicy.scale(lettering, LetteringRole.DIGIT)
+        val targetSp = PaperType.fittedSp(density, baseSizeSp, fitFactor)
+        val targetLineSp = PaperType.fittedSp(
+            density,
+            if (compact) {
+                HeaderMetrics.HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP
+            } else {
+                HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP
+            },
+            fitFactor,
+        )
         return PaperType.lettering(
             look = look,
             style = lettering,
-            size = (if (compact) 12.5f else 13.5f) * fitFactor,
+            size = baseSize,
             alpha = if (today) {
                 1f
             } else {
                 LetteringPolicy.secondaryInkAlpha(lettering, PaperLooks.secondaryInkAlpha)
             },
             role = LetteringRole.DIGIT,
-            lineHeightSp = if (compact) {
-                HeaderMetrics.HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP
-            } else {
-                HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP
-            },
+            lineHeightSp = targetLineSp,
+            resolvedSizeSp = targetSp,
         )
     }
-    val base = PaperType.app(look, (if (compact) 12.5f else 13.5f) * fitFactor).copy(
+    val baseSize = if (compact) 12.5f else 13.5f
+    val base = PaperType.app(
+        look,
+        PaperType.fittedSp(density, baseSize, fitFactor),
+        lineHeightSp = PaperType.fittedSp(density, baseSize * 1.15f, fitFactor),
+    ).copy(
         fontFeatureSettings = "tnum",
         textAlign = TextAlign.Start,
     )
@@ -316,6 +357,140 @@ private fun measureTextHeightDp(
     return with(density) { result.size.height.toDp().value }
 }
 
+private fun weekCircleRadii(
+    weekRow: WeekRow,
+    paint: Paint,
+    fontPx: Float,
+    lineBoxPx: Float,
+    cellWidthPx: Float,
+    rtl: Boolean,
+    strokeHalfPx: Float,
+    sideGapPx: Float,
+    verticalGapPx: Float,
+    clearancePx: Float,
+    outerMarginPx: Float,
+): PenCircleGeometry.Radii? {
+    val todayIndex = weekRow.days.indexOfFirst { it.isToday }
+    if (todayIndex < 0) return null
+    val logicalLabels = weekRow.days.map { it.dayLabel }
+    val physicalLabels: List<String?> =
+        if (rtl) logicalLabels.reversed() else logicalLabels
+    val physicalColumn = if (rtl) weekRow.days.lastIndex - todayIndex else todayIndex
+    return cellCircleRadii(
+        labels = physicalLabels,
+        column = physicalColumn,
+        todayLabel = weekRow.days[todayIndex].dayLabel,
+        paint = paint,
+        fontPx = fontPx,
+        lineBoxPx = lineBoxPx,
+        cellWidthPx = cellWidthPx,
+        rtl = rtl,
+        strokeHalfPx = strokeHalfPx,
+        sideGapPx = sideGapPx,
+        verticalGapPx = verticalGapPx,
+        clearancePx = clearancePx,
+        outerMarginPx = outerMarginPx,
+    )
+}
+
+private fun monthCircleRadii(
+    grid: MonthGrid,
+    paint: Paint,
+    fontPx: Float,
+    lineBoxPx: Float,
+    cellWidthPx: Float,
+    rtl: Boolean,
+    strokeHalfPx: Float,
+    sideGapPx: Float,
+    verticalGapPx: Float,
+    clearancePx: Float,
+    outerMarginPx: Float,
+): PenCircleGeometry.Radii? {
+    val todayRow = grid.todayRow ?: return null
+    val todayColumn = grid.todayColumn ?: return null
+    val week = grid.weeks.getOrNull(todayRow) ?: return null
+    val todayLabel = week.getOrNull(todayColumn)?.label ?: return null
+    val logicalLabels = week.map { it.label }
+    val physicalLabels: List<String?> =
+        if (rtl) logicalLabels.reversed() else logicalLabels
+    val physicalColumn = if (rtl) week.lastIndex - todayColumn else todayColumn
+    return cellCircleRadii(
+        labels = physicalLabels,
+        column = physicalColumn,
+        todayLabel = todayLabel,
+        paint = paint,
+        fontPx = fontPx,
+        lineBoxPx = lineBoxPx,
+        cellWidthPx = cellWidthPx,
+        rtl = rtl,
+        strokeHalfPx = strokeHalfPx,
+        sideGapPx = sideGapPx,
+        verticalGapPx = verticalGapPx,
+        clearancePx = clearancePx,
+        outerMarginPx = outerMarginPx,
+    )
+}
+
+private fun cellCircleRadii(
+    labels: List<String?>,
+    column: Int,
+    todayLabel: String,
+    paint: Paint,
+    fontPx: Float,
+    lineBoxPx: Float,
+    cellWidthPx: Float,
+    rtl: Boolean,
+    strokeHalfPx: Float,
+    sideGapPx: Float,
+    verticalGapPx: Float,
+    clearancePx: Float,
+    outerMarginPx: Float,
+): PenCircleGeometry.Radii? {
+    val width = cellWidthPx.coerceAtLeast(1f)
+    val todayInk = measureLetteringInk(paint, todayLabel, fontPx)
+    val lineLeft = if (rtl) width - todayInk.advance else 0f
+    val inkLeft = lineLeft + todayInk.left
+    val inkRight = lineLeft + todayInk.right
+    val centerX = (inkLeft + inkRight) / 2f
+    val fontMetrics = paint.fontMetrics
+    val textHeight = fontMetrics.descent - fontMetrics.ascent
+    val baseline = (lineBoxPx - textHeight) / 2f - fontMetrics.ascent
+    val inkTop = baseline + todayInk.top
+    val inkBottom = baseline + todayInk.bottom
+    val centerY = (inkTop + inkBottom) / 2f
+
+    var leftBound = -column * width - outerMarginPx
+    for (index in column - 1 downTo 0) {
+        val label = labels.getOrNull(index) ?: continue
+        val ink = measureLetteringInk(paint, label, fontPx)
+        val origin = if (rtl) width - ink.advance else 0f
+        leftBound = index * width + origin + ink.right - column * width
+        break
+    }
+    var rightBound = (labels.size - column) * width + outerMarginPx
+    for (index in column + 1 until labels.size) {
+        val label = labels.getOrNull(index) ?: continue
+        val ink = measureLetteringInk(paint, label, fontPx)
+        val origin = if (rtl) width - ink.advance else 0f
+        rightBound = index * width + origin + ink.left - column * width
+        break
+    }
+    val maxRadiusX = minOf(centerX - leftBound, rightBound - centerX) -
+        clearancePx - strokeHalfPx
+    val maxRadiusY = minOf(centerY, lineBoxPx - centerY) - strokeHalfPx
+    return PenCircleGeometry.radiiForContainment(
+        inkLeft = inkLeft,
+        inkTop = inkTop,
+        inkRight = inkRight,
+        inkBottom = inkBottom,
+        maxRadiusX = maxRadiusX,
+        maxRadiusY = maxRadiusY,
+        sideGapPx = sideGapPx,
+        verticalGapPx = verticalGapPx,
+        strokeHalfPx = strokeHalfPx,
+    )
+}
+
 @Composable
 internal fun rememberHomeHeaderState(
     clockStyle: ClockStyle,
@@ -336,6 +511,8 @@ internal fun rememberHomeHeaderState(
 ): HomeHeaderState {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val rtl = layoutDirection == LayoutDirection.Rtl
     val patterns = AndroidDatePatternProvider
     val date = now.toLocalDate()
     val time = now.toLocalTime()
@@ -391,7 +568,7 @@ internal fun rememberHomeHeaderState(
     val printDayTypeface = rememberPrintDayTypeface(
         lettering == LetteringStyle.PRINT && (needsWeek || needsMonth),
     )
-    val dayNumberFitFactor = remember(
+    val initialDayNumberFitFactor = remember(
         headerWidthPx,
         density,
         compact,
@@ -498,6 +675,114 @@ internal fun rememberHomeHeaderState(
         }
     }
 
+    val circleFit = remember(
+        initialDayNumberFitFactor,
+        headerWidthPx,
+        density,
+        compact,
+        lettering,
+        letteringTypeface,
+        weekRow,
+        monthGrid,
+        needsWeek,
+        needsMonth,
+        rtl,
+    ) {
+        if (lettering == LetteringStyle.PRINT ||
+            letteringTypeface == null ||
+            (!needsWeek && !needsMonth)
+        ) {
+            CircleFitResult(initialDayNumberFitFactor, weekPlan = null, monthPlan = null)
+        } else {
+            val paint = letteringPaint(letteringTypeface)
+            val metrics = LetteringPolicy.metrics(lettering)
+            val weekBaseFontSp = (if (compact) 15.0f else 16.0f) *
+                LetteringPolicy.scale(lettering, LetteringRole.DIGIT)
+            val monthBaseFontSp = (if (compact) 12.5f else 13.5f) *
+                LetteringPolicy.scale(lettering, LetteringRole.DIGIT)
+            val weekBasePx = with(density) { weekBaseFontSp.sp.toPx() }
+            val weekLineBasePx = with(density) {
+                (weekBaseFontSp * metrics.lineHeightFactor).sp.toPx()
+            }
+            val monthBasePx = with(density) { monthBaseFontSp.sp.toPx() }
+            val monthLineBasePx = with(density) {
+                (if (compact) {
+                    HeaderMetrics.HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP
+                } else {
+                    HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP
+                }).sp.toPx()
+            }
+            val strokeHalfPx = with(density) {
+                HeaderMetrics.TODAY_PEN_STROKE_DP.dp.toPx() / 2f
+            }
+            val sideGapPx = with(density) { HeaderMetrics.TODAY_PEN_SIDE_GAP_DP.dp.toPx() }
+            val verticalGapPx = with(density) {
+                HeaderMetrics.TODAY_PEN_VERTICAL_GAP_DP.dp.toPx()
+            }
+            val clearancePx = with(density) {
+                HeaderMetrics.TODAY_PEN_NEIGHBOR_CLEARANCE_DP.dp.toPx()
+            }
+            val outerMarginPx = with(density) {
+                HeaderMetrics.TODAY_PEN_OUTER_MARGIN_DP.dp.toPx()
+            }
+            var factor = initialDayNumberFitFactor
+            var weekPlan: PenCircleGeometry.Radii? = null
+            var monthPlan: PenCircleGeometry.Radii? = null
+            var attempts = 0
+            while (attempts < 60) {
+                weekPlan = if (needsWeek) {
+                    weekCircleRadii(
+                        weekRow = weekRow,
+                        paint = paint,
+                        fontPx = weekBasePx * factor,
+                        lineBoxPx = weekLineBasePx * factor,
+                        cellWidthPx = cellWidthPx,
+                        rtl = rtl,
+                        strokeHalfPx = strokeHalfPx,
+                        sideGapPx = sideGapPx,
+                        verticalGapPx = verticalGapPx,
+                        clearancePx = clearancePx,
+                        outerMarginPx = outerMarginPx,
+                    )
+                } else {
+                    null
+                }
+                monthPlan = if (needsMonth) {
+                    monthCircleRadii(
+                        grid = monthGrid,
+                        paint = paint,
+                        fontPx = monthBasePx * factor,
+                        lineBoxPx = monthLineBasePx * factor,
+                        cellWidthPx = cellWidthPx,
+                        rtl = rtl,
+                        strokeHalfPx = strokeHalfPx,
+                        sideGapPx = sideGapPx,
+                        verticalGapPx = verticalGapPx,
+                        clearancePx = clearancePx,
+                        outerMarginPx = outerMarginPx,
+                    )
+                } else {
+                    null
+                }
+                val weekOk = !needsWeek || weekPlan != null
+                val monthOk = !needsMonth || monthPlan != null
+                if (weekOk && monthOk) break
+                val next = PenCircleGeometry.shrinkFitFactor(factor)
+                if (next >= factor) break
+                factor = next
+                attempts++
+            }
+            CircleFitResult(
+                fitFactor = factor,
+                weekPlan = if (needsWeek) weekPlan else null,
+                monthPlan = if (needsMonth) monthPlan else null,
+            )
+        }
+    }
+    val dayNumberFitFactor = circleFit.fitFactor
+    val weekCirclePlan = circleFit.weekPlan
+    val monthCirclePlan = circleFit.monthPlan
+
     val wordsHeightDp = if (needsWords) {
         remember(headerWidthPx, density, locale, look, compact, lettering) {
             val style = wordsStyle(look, compact, lettering)
@@ -568,7 +853,10 @@ internal fun rememberHomeHeaderState(
                     weekLabelStyle(look, compact, lettering), cellWidthPx,
                 ) + HeaderMetrics.WEEK_ROW_GAP_DP + measureTextHeightDp(
                     textMeasurer, density, cell.dayLabel,
-                    weekDayStyle(look, compact, today = false, lettering = lettering, fitFactor = dayNumberFitFactor),
+                    weekDayStyle(
+                        look, compact, today = false, lettering = lettering,
+                        fitFactor = dayNumberFitFactor, density = density,
+                    ),
                     cellWidthPx,
                 ) + HeaderMetrics.TODAY_MARK_GAP_DP + HeaderMetrics.TODAY_MARK_HEIGHT_DP
             }
@@ -587,7 +875,8 @@ internal fun rememberHomeHeaderState(
                 )
             }
             val dayStyle = monthDayStyle(
-                look, compact, today = false, lettering = lettering, fitFactor = dayNumberFitFactor,
+                look, compact, today = false, lettering = lettering,
+                fitFactor = dayNumberFitFactor, density = density,
             )
             val weekHeights = monthGrid.weeks.map { week ->
                 val maxDay = week.mapNotNull { it.label }.maxOfOrNull { label ->
@@ -666,6 +955,8 @@ internal fun rememberHomeHeaderState(
         lettering = lettering,
         dayNumberFitFactor = dayNumberFitFactor,
         cellWidthPx = cellWidthPx,
+        weekCirclePlan = weekCirclePlan,
+        monthCirclePlan = monthCirclePlan,
         digitalText = digitalText,
         shortDate = shortDate,
         weekRow = weekRow,
@@ -1044,7 +1335,7 @@ private fun HomeCalendar(
             lettering = state.lettering,
             fitFactor = state.dayNumberFitFactor,
             typeface = typeface,
-            cellWidthPx = state.cellWidthPx,
+            circlePlan = state.weekCirclePlan,
         )
         CalendarStyle.MONTH -> MonthGridContent(
             grid = state.monthGrid,
@@ -1053,7 +1344,7 @@ private fun HomeCalendar(
             lettering = state.lettering,
             fitFactor = state.dayNumberFitFactor,
             typeface = typeface,
-            cellWidthPx = state.cellWidthPx,
+            circlePlan = state.monthCirclePlan,
         )
     }
 }
@@ -1066,14 +1357,11 @@ private fun WeekRowContent(
     lettering: LetteringStyle,
     fitFactor: Float,
     typeface: Typeface?,
-    cellWidthPx: Float,
+    circlePlan: PenCircleGeometry.Radii?,
 ) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val logicalLabels = row.days.map { it.label }
-    val physicalLabels: List<String?> = if (rtl) logicalLabels.reversed() else logicalLabels
+    val density = LocalDensity.current
     Row(Modifier.fillMaxWidth()) {
-        row.days.forEachIndexed { index, cell ->
-            val physicalColumn = if (rtl) row.days.lastIndex - index else index
+        row.days.forEachIndexed { _, cell ->
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.Start,
@@ -1091,15 +1379,14 @@ private fun WeekRowContent(
                 Spacer(Modifier.height(HeaderMetrics.WEEK_ROW_GAP_DP.dp))
                 DayNumberText(
                     text = cell.dayLabel,
-                    style = weekDayStyle(look, compact, cell.isToday, lettering, fitFactor),
+                    style = weekDayStyle(
+                        look, compact, cell.isToday, lettering, fitFactor, density,
+                    ),
                     today = cell.isToday,
                     look = look,
                     lettering = lettering,
                     typeface = typeface,
-                    circleRowLabels = physicalLabels,
-                    circleColumn = physicalColumn,
-                    cellWidthPx = cellWidthPx,
-                    rtl = rtl,
+                    circlePlan = circlePlan,
                     fitFactor = fitFactor,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1116,9 +1403,9 @@ private fun MonthGridContent(
     lettering: LetteringStyle,
     fitFactor: Float,
     typeface: Typeface?,
-    cellWidthPx: Float,
+    circlePlan: PenCircleGeometry.Radii?,
 ) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val density = LocalDensity.current
     BasicText(
         text = grid.monthName,
         style = monthTitleStyle(look, compact, lettering),
@@ -1148,15 +1435,12 @@ private fun MonthGridContent(
         if (weekIndex > 0) {
             Spacer(Modifier.height(HeaderMetrics.MONTH_ROW_GAP_DP.dp))
         }
-        val logicalLabels = week.map { it.label }
-        val physicalLabels: List<String?> = if (rtl) logicalLabels.reversed() else logicalLabels
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = HeaderMetrics.MONTH_ROW_VERTICAL_PADDING_DP.dp),
         ) {
-            week.forEachIndexed { index, cell ->
-                val physicalColumn = if (rtl) week.lastIndex - index else index
+            week.forEach { cell ->
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.Start,
@@ -1165,16 +1449,13 @@ private fun MonthGridContent(
                         DayNumberText(
                             text = cell.label,
                             style = monthDayStyle(
-                                look, compact, cell.isToday, lettering, fitFactor,
+                                look, compact, cell.isToday, lettering, fitFactor, density,
                             ),
                             today = cell.isToday,
                             look = look,
                             lettering = lettering,
                             typeface = typeface,
-                            circleRowLabels = physicalLabels,
-                            circleColumn = physicalColumn,
-                            cellWidthPx = cellWidthPx,
-                            rtl = rtl,
+                            circlePlan = circlePlan,
                             fitFactor = fitFactor,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1201,10 +1482,7 @@ private fun DayNumberText(
     look: PaperLook,
     lettering: LetteringStyle,
     typeface: Typeface?,
-    circleRowLabels: List<String?>,
-    circleColumn: Int,
-    cellWidthPx: Float,
-    rtl: Boolean,
+    circlePlan: PenCircleGeometry.Radii?,
     fitFactor: Float,
     modifier: Modifier = Modifier,
 ) {
@@ -1239,10 +1517,7 @@ private fun DayNumberText(
                         text = text,
                         paint = inkPaint,
                         fontSizePx = with(this) { style.fontSize.toPx() },
-                        rowLabels = circleRowLabels,
-                        column = circleColumn,
-                        cellWidthPx = cellWidthPx,
-                        rtl = rtl,
+                        plan = circlePlan,
                     )
                 }
             }
@@ -1276,64 +1551,19 @@ private fun DrawScope.drawPenCircle(
     text: String,
     paint: Paint?,
     fontSizePx: Float,
-    rowLabels: List<String?>,
-    column: Int,
-    cellWidthPx: Float,
-    rtl: Boolean,
+    plan: PenCircleGeometry.Radii?,
 ) {
-    if (paint == null || fontSizePx <= 0f || bounds.lineBottom <= bounds.lineTop) return
+    if (paint == null || plan == null || fontSizePx <= 0f || bounds.lineBottom <= bounds.lineTop) return
     val stroke = HeaderMetrics.TODAY_PEN_STROKE_DP.dp.toPx()
-    val sideGap = HeaderMetrics.TODAY_PEN_SIDE_GAP_DP.dp.toPx()
-    val verticalGap = HeaderMetrics.TODAY_PEN_VERTICAL_GAP_DP.dp.toPx()
-    val neighborClearance = HeaderMetrics.TODAY_PEN_NEIGHBOR_CLEARANCE_DP.dp.toPx()
-    val outerMargin = HeaderMetrics.TODAY_PEN_OUTER_MARGIN_DP.dp.toPx()
-    val width = cellWidthPx.coerceAtLeast(1f)
     val todayInk = measureLetteringInk(paint, text, fontSizePx)
     val inkLeft = bounds.lineLeft + todayInk.left
     val inkRight = bounds.lineLeft + todayInk.right
     val inkTop = bounds.baseline + todayInk.top
     val inkBottom = bounds.baseline + todayInk.bottom
-    val inkWidth = (inkRight - inkLeft).coerceAtLeast(1f)
-    val inkHeight = (inkBottom - inkTop).coerceAtLeast(1f)
     val centerX = (inkLeft + inkRight) / 2f
     val centerY = (inkTop + inkBottom) / 2f
-
-    var leftBound = -column * width - outerMargin
-    for (index in column - 1 downTo 0) {
-        val label = rowLabels.getOrNull(index) ?: continue
-        val ink = measureLetteringInk(paint, label, fontSizePx)
-        val origin = if (rtl) width - ink.advance else 0f
-        leftBound = index * width + origin + ink.right - column * width
-        break
-    }
-    var rightBound = (rowLabels.size - column) * width + outerMargin
-    for (index in column + 1 until rowLabels.size) {
-        val label = rowLabels.getOrNull(index) ?: continue
-        val ink = measureLetteringInk(paint, label, fontSizePx)
-        val origin = if (rtl) width - ink.advance else 0f
-        rightBound = index * width + origin + ink.left - column * width
-        break
-    }
-
-    val maxRadiusX = minOf(centerX - leftBound, rightBound - centerX) -
-        neighborClearance - stroke / 2f
-    val radiusX = LetteringPolicy.penCircleRadius(
-        inkHalfPx = inkWidth / 2f,
-        desiredGapPx = sideGap,
-        availableStrokeCenterMaxPx = maxRadiusX,
-        strokeHalfPx = stroke / 2f,
-    )
-
-    val maxRadiusY = minOf(centerY - bounds.lineTop, bounds.lineBottom - centerY) - stroke / 2f
-    val radiusY = LetteringPolicy.penCircleRadius(
-        inkHalfPx = inkHeight / 2f,
-        desiredGapPx = verticalGap,
-        availableStrokeCenterMaxPx = maxRadiusY,
-        strokeHalfPx = stroke / 2f,
-    )
-
     drawPath(
-        path = penCirclePath(centerX, centerY, radiusX, radiusY),
+        path = penCirclePath(centerX, centerY, plan.radiusX, plan.radiusY),
         color = color,
         style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
@@ -1341,25 +1571,14 @@ private fun DrawScope.drawPenCircle(
 
 private fun penCirclePath(cx: Float, cy: Float, rx: Float, ry: Float): Path =
     Path().apply {
-        moveTo(cx + rx * 1.00f, cy + ry * 0.06f)
-        cubicTo(
-            cx + rx * 0.97f, cy - ry * 0.62f,
-            cx + rx * 0.53f, cy - ry * 1.03f,
-            cx + rx * 0.04f, cy - ry * 0.99f,
-        )
-        cubicTo(
-            cx - rx * 0.50f, cy - ry * 0.96f,
-            cx - rx * 1.03f, cy - ry * 0.48f,
-            cx - rx * 1.00f, cy + ry * 0.03f,
-        )
-        cubicTo(
-            cx - rx * 0.96f, cy + ry * 0.56f,
-            cx - rx * 0.48f, cy + ry * 1.00f,
-            cx + rx * 0.06f, cy + ry * 0.99f,
-        )
-        cubicTo(
-            cx + rx * 0.57f, cy + ry * 0.99f,
-            cx + rx * 1.01f, cy + ry * 0.62f,
-            cx + rx * 0.94f, cy - ry * 0.08f,
-        )
+        val segments = PenCircleGeometry.pathSegments(cx, cy, rx, ry)
+        if (segments.isEmpty()) return@apply
+        moveTo(segments[0].p0.x, segments[0].p0.y)
+        for (segment in segments) {
+            cubicTo(
+                segment.c1.x, segment.c1.y,
+                segment.c2.x, segment.c2.y,
+                segment.p3.x, segment.p3.y,
+            )
+        }
     }

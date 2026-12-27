@@ -281,8 +281,17 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    label sizes; Reenie's word scale is raised for Words clock/date words (Words sample
    25.99 dp) while its month title stays unchanged, and Reenie secondary calendar ink uses
    alpha 0.86 instead of 0.72. Day numbers stay on one line, fit the cell, and all shrink
-   together via a measured fit factor with clearance for the pen circle and neighbours.
-   Print day numbers use the same shared fit factor only when a two-digit label no longer
+   together via a measured fit factor with clearance for the pen circle and neighbours;
+   the factor is applied to rendered pixels and converted back through the active density
+   (including non-linear large-text font scaling) for both handwriting and Print. Week
+   neighbour clearance uses the day-number labels (dayLabel), with the same RTL reversal.
+   The today circle keeps the hand-drawn cubic shape but extends its Bezier handles to
+   about 0.62-0.68 so it is slightly squarer; a pure 64-point sample of the inner stroke
+   edge is checked against the ink box with corners cut by 15%. If the ink is not enclosed,
+   radii grow in small steps while there is room to neighbours/edges, or the shared
+   day-number factor shrinks in 0.98 steps; this search runs once per cached header
+   measurement and only the final radii are drawn. Print day numbers use the same shared
+   fit factor only when a two-digit label no longer
    fits its cell (measured with Inter tabular digits): at 411 dp/100% the factor is exactly
    1 and Print drawing is unchanged, while at 320 dp/200% Print Week/Month day numbers
    shrink together to fit their cells. Week/Month today uses a fixed irregular pen-circle path sized from the day's measured ink
@@ -446,7 +455,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    by a shared header pointer handler that consumes the down before clickable), so a slow
    transition callback cannot make a quick second tap look old, while TalkBack/keyboard
    taps keep using current `SystemClock.uptimeMillis()` and are never blocked longer than
-   before (other paths such as Back/swipe keep their behaviour, and `beginAlphabet` clears
+   before; a second finger on the header cancels the gesture, and release must still be
+   inside bounds, unconsumed, not long-pressed and within touch slop before it counts as
+   a tap (other paths such as Back/swipe keep their behaviour, and `beginAlphabet` clears
    the timestamp when it changes screen); scrolling,
    scrubbing and swipes starting on the header are unchanged. Callbacks/receivers/observers
    are registered once in the retained ViewModel and unregistered in `onCleared`; there are
@@ -900,6 +911,9 @@ app/src/main/java/app/paper/launcher/
                                     (letter/digit), locale text fallback to Patrick/Print,
                                     measured per-role word/digit/month/weekday scales,
                                     Reenie alpha, day-number fit factor, default check
+    PenCircleGeometry.kt            larger-handle hand-drawn cubic loop, 64-point sampling,
+                                    inner-stroke containment against cut-corner ink box,
+                                    radius enlargement / fit-factor shrink search
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
                                     suspension checks, launch/app info, user id→serial,
@@ -954,12 +968,12 @@ app/src/main/java/app/paper/launcher/
                                     ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 244 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 246 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (244 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (246 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
@@ -1102,12 +1116,17 @@ variant, JUnit 4):
   returns true, failure followed by a good save retries on next call, save exception then
   later save works, clamp at 12 and keep hidden entries, drops negative user ids, edit
   sequence persists across instances.
-- `HomeGesturesTest` (5): header tap maps to All apps and long press maps to Options with
-  right-edge zone priority and RTL left-edge/end-inset priority, favorites scroll enabled
-  only for known positive overflow, edge
+- `HomeGesturesTest` (6): header tap maps to All apps and long press maps to Options with
+  right-edge zone priority and RTL left-edge/end-inset priority, clean single-finger release
+  rules (no second finger, no movement past slop, unconsumed, in bounds), favorites scroll
+  enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
   overflow padding reserving the bottom inset outside the scroll viewport plus top gap.
+- `PenCircleContainmentTest` (1): reads real bundled TTF glyph bounds, checks the inner
+  sampled stroke curve contains the 15%-cut ink box for 22/25/27/28/7 in Patrick, Dancing,
+  Caveat and Reenie, Week and Month, at 411 dp/100% (factor exactly 1, desired radii) and
+  320 dp/200%, including radius enlargement or shared-factor shrink.
 - `AppLoadRetryPolicyTest` (2): limited retry attempts with 250/500 ms delays only while
   resumed, and failed load releases the queue in-flight slot while keeping the request
   pending for retry.

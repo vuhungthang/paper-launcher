@@ -118,6 +118,8 @@ internal fun Modifier.headerTapGestures(
     val currentOnLongClick = rememberUpdatedState(onLongClick)
     val currentHaptics = rememberUpdatedState(haptics)
     return pointerInput(Unit) {
+        val boundsWidth = size.width.toFloat()
+        val boundsHeight = size.height.toFloat()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = true)
             val pointerId = down.id
@@ -147,9 +149,27 @@ internal fun Modifier.headerTapGestures(
                     } else {
                         awaitPointerEvent()
                     }
+                    val otherPointerPressed = event.changes.any { it.id != pointerId && it.pressed }
+                    if (otherPointerPressed) break
                     val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                     if (!change.pressed) {
-                        if (!longPressFired && !change.isConsumed) {
+                        val allowed = HomeGestures.headerTapReleaseAllowed(
+                            longPressFired = longPressFired,
+                            consumed = change.isConsumed,
+                            movedBeyondSlop = HomeGestures.movedBeyondSlop(
+                                down.position.x,
+                                down.position.y,
+                                change.position.x,
+                                change.position.y,
+                                touchSlop,
+                            ),
+                            inBounds = change.position.x >= 0f &&
+                                change.position.x < boundsWidth &&
+                                change.position.y >= 0f &&
+                                change.position.y < boundsHeight,
+                            otherPointerPressed = otherPointerPressed,
+                        )
+                        if (allowed) {
                             change.consume()
                             currentOnClick.value?.invoke(down.uptimeMillis)
                         } else if (longPressFired) {
