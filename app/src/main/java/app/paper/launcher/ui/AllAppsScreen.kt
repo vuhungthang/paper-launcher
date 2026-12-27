@@ -193,7 +193,10 @@ fun AllAppsScreen(
                                     isWork = app.userSerial != vm.mainUserSerial,
                                     look = look,
                                     onClick = { vm.launch(app) },
-                                    onLongClick = { vm.openMenu(ContextTarget(app)) },
+                                    onLongClick = {
+                                        focusManager.clearFocus(force = true)
+                                        vm.openMenu(ContextTarget(app))
+                                    },
                                     modifier = Modifier.padding(start = startPad, end = listEndPad),
                                 )
                             }

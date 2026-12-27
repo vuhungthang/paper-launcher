@@ -395,7 +395,16 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    set to the app's profile so the system dialog removes the right profile's copy; if the
    profile is gone it shows a quiet message instead of touching a personal copy), and
    **Add to favorites** / **Remove from favorites** (disabled with "(full)" and a quiet
-   message when six favorites are visible).
+   message when six favorites are visible). Opening an app menu from all-apps search clears
+   the search field's focus and hides the keyboard immediately while keeping the typed
+   query and filtered results intact (closing the menu returns to the same list without
+   reopening the keyboard); TalkBack's long-click action shares that path. The context
+   menu also respects IME insets (`imePadding` with the keyboard-aware bottom inset
+   helper) as a safety net if a keyboard is still showing, so every row stays visible and
+   tappable; Back still closes the menu before search/all-apps. The favorite picker
+   already uses IME padding and closes onto the options panel when a row is chosen;
+   the replace flow closes the picker/disposes its search field, and Uninstall starts
+   from a context menu whose keyboard was already cleared.
 8. **Styles.** Mono and Paper, default Mono. Both follow `isSystemInDarkTheme()` (four
    looks) and update when the system light/dark setting changes. Long-press empty space on
    home (not the date, mark, favorites or edge strip) opens one panel containing: when
@@ -474,8 +483,8 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     are cleared on dispose. At 200% font scaling text sizes scale, rows grow and wrap long
     names instead of truncating, home favorites/all-apps/menus/panels/pickers all scroll,
     the options panel reserves both status-bar and bottom insets outside its scroll
-    viewport (with a 24 dp inner end gap), the picker and context menu reserve the bottom
-    inset outside their scrolling viewport, the alphabet strip caps its own size to the
+    viewport (with a 24 dp inner end gap) and uses IME padding, the picker and context
+    menu reserve keyboard-aware bottom insets outside their scrolling viewports, the alphabet strip caps its own size to the
     available height, compact heights collapse optional headers, and the options-panel
     first controls align with the names above while keeping 48 dp targets.
 12. **Accessibility.** Minimum 48 dp touch targets throughout (favorite rows 50.3 dp,
@@ -739,6 +748,7 @@ app/src/main/java/app/paper/launcher/
                                     TimeScheduling minute-boundary delay + wake margin +
                                     active gate
     HeaderTapGuard.kt               350 ms repeated header-tap navigation guard
+    OverlayInsets.kt                keyboard-aware overlay bottom inset choice
     Contrast.kt                     WCAG contrast helpers
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
@@ -768,25 +778,29 @@ app/src/main/java/app/paper/launcher/
                                     clock, fixed Words/Digital reserved heights, empty-
                                     hint height, full/short/week/month calendar, single semantics
     AllAppsScreen.kt                compact date header (tap = Back to favorites via goHome),
-                                    search, grouped LazyColumn, scroll-to-letter
+                                    search, grouped LazyColumn, scroll-to-letter, clears
+                                    search focus when opening an app menu from a row
                                     (grouping supplied synchronously by the ViewModel;
                                     unchanged offscreen `DstIn` mask layer)
     AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
-    Overlays.kt                     context menu, home options panel (RoleManager top row,
+    Overlays.kt                     context menu (IME-padded keyboard-safe bottom sheet),
+                                    home options panel (RoleManager top row,
                                     CLOCK/CALENDAR option rows, ActivityResult launcher),
                                     favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 207 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 209 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (207 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (209 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
   includes weekday and month-day.
+- `OverlayInsetsTest` (2): keyboard-visible IME inset replaces navigation-bar bottom
+  inset, keyboard-hidden keeps navigation-bar inset and clamps negative values.
 - `TimeWordsTest` (3): noon/midnight, quarter/half/past/to wording including 9:40 and
   9:59, and widest candidate phrases used to reserve the Words header height.
 - `HeaderSettingTest` (2): ClockStyle/CalendarStyle defaults and stored-value parsing
@@ -1018,6 +1032,11 @@ the Pixel 7 in the later device step:
   today underline gap and row rhythm; Analog hand thickness/lengths and 16 dp gap;
   Calendar row fits one line at 411 dp with explicit TalkBack labels; default header
   remains pixel-identical.
+- Search-keyboard menu checks on device with Gboard: long-press an all-apps result (and
+  TalkBack "Options for …" action) hides keyboard/clears search focus, all menu rows
+  visible and tappable at 320×457 and 411×915, closing menu returns to same filtered list
+  without reopening keyboard, Back closes menu then search/all-apps, and picker/replace
+  and uninstall paths show no keyboard-covered controls.
 
 ## Optional ideas (not built in v1)
 

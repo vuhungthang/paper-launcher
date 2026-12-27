@@ -53,6 +53,7 @@ import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
+import app.paper.launcher.core.OverlayInsets
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
@@ -65,6 +66,11 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
     val favoritesFull = vm.visibleFavorites.size >= FavoriteListOps.MAX_VISIBLE
     val systemStateKnown = vm.isSystemStateKnown(entry)
     val canUninstall = vm.canOfferUninstall(entry)
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val safeBottomInset = OverlayInsets.bottomInsetDp(
+        imeBottomDp = imeBottom.value,
+        navigationBarsInsetDp = insets.bottom.value,
+    ).dp
 
     var sheetTop by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize()) {
@@ -73,13 +79,14 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .imePadding()
                 .onGloballyPositioned { coordinates ->
                     val top = coordinates.positionInRoot().y
                     if (top != sheetTop) sheetTop = top
                 }
                 .paperSurface(look, Offset(0f, sheetTop))
                 .consumePointerEvents()
-                .padding(bottom = insets.bottom)
+                .padding(bottom = safeBottomInset)
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = 28.dp + insets.start,
