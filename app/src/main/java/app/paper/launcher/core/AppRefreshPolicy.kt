@@ -97,6 +97,7 @@ object AppLoadRetryPolicy {
     const val RETRY_DELAY_MS = 250L
     const val SLOW_RETRY_DELAY_MS = 5_000L
     const val MAX_SLOW_RETRIES = 12
+    const val CONTINUOUS_RETRY_DELAY_MS = 60_000L
 
     fun retryDelayMs(failedAttempts: Int): Long =
         RETRY_DELAY_MS * failedAttempts.coerceAtLeast(1)
@@ -104,11 +105,18 @@ object AppLoadRetryPolicy {
     fun shouldRetryAfterFailure(failedAttempts: Int, activityResumed: Boolean): Boolean =
         activityResumed && failedAttempts in 1 until MAX_ATTEMPTS
 
+    fun slowRetryDelayMs(completedSlowRetries: Int): Long =
+        if (completedSlowRetries < MAX_SLOW_RETRIES) {
+            SLOW_RETRY_DELAY_MS
+        } else {
+            CONTINUOUS_RETRY_DELAY_MS
+        }
+
     fun shouldSlowRetryWhileUnloaded(
         activityResumed: Boolean,
         appsLoaded: Boolean,
         slowRetries: Int,
-    ): Boolean = activityResumed && !appsLoaded && slowRetries in 0 until MAX_SLOW_RETRIES
+    ): Boolean = activityResumed && !appsLoaded && slowRetries >= 0
 }
 
 object AppFreshnessPolicy {

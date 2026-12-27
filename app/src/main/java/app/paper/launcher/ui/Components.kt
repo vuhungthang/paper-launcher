@@ -118,8 +118,7 @@ internal fun Modifier.headerTapGestures(
     val currentOnLongClick = rememberUpdatedState(onLongClick)
     val currentHaptics = rememberUpdatedState(haptics)
     return pointerInput(Unit) {
-        val boundsWidth = size.width.toFloat()
-        val boundsHeight = size.height.toFloat()
+        val pointerScope = this
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = true)
             val pointerId = down.id
@@ -153,6 +152,7 @@ internal fun Modifier.headerTapGestures(
                     if (otherPointerPressed) break
                     val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                     if (!change.pressed) {
+                        val currentSize = pointerScope.size
                         val allowed = HomeGestures.headerTapReleaseAllowed(
                             longPressFired = longPressFired,
                             consumed = change.isConsumed,
@@ -163,10 +163,12 @@ internal fun Modifier.headerTapGestures(
                                 change.position.y,
                                 touchSlop,
                             ),
-                            inBounds = change.position.x >= 0f &&
-                                change.position.x < boundsWidth &&
-                                change.position.y >= 0f &&
-                                change.position.y < boundsHeight,
+                            inBounds = HomeGestures.pointInBounds(
+                                x = change.position.x,
+                                y = change.position.y,
+                                width = currentSize.width,
+                                height = currentSize.height,
+                            ),
                             otherPointerPressed = otherPointerPressed,
                         )
                         if (allowed) {

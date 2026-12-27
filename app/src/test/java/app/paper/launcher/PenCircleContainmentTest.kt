@@ -159,10 +159,16 @@ class PenCircleContainmentTest {
         factor: Float,
         fontScale: Float,
         month: Boolean,
+        compact: Boolean,
         cellWidth: Float,
     ): Pair<PenCircleGeometry.Radii, List<PenCircleGeometry.Point>>? {
-        val baseSizeSp = (if (month) 13.5f else 16.0f) *
-            LetteringPolicy.scale(style, LetteringRole.DIGIT)
+        val baseFontSize = when {
+            month && compact -> 12.5f
+            month -> 13.5f
+            compact -> 15.0f
+            else -> 16.0f
+        }
+        val baseSizeSp = baseFontSize * LetteringPolicy.scale(style, LetteringRole.DIGIT)
         val basePx = baseSizeSp * fontScale
         val fontPx = basePx * factor
         val labels = (1..31).map { it.toString() }
@@ -187,7 +193,11 @@ class PenCircleContainmentTest {
         val inkLeft = today.left
         val inkRight = today.right
         val lineHeightPx = if (month) {
-            HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP * fontScale * selectedFactor
+            (if (compact) {
+                HeaderMetrics.HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP
+            } else {
+                HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP
+            }) * fontScale * selectedFactor
         } else {
             basePx * metrics.lineHeightFactor * selectedFactor
         }
@@ -235,7 +245,11 @@ class PenCircleContainmentTest {
             val font = fontFor(style)
             val metrics = LetteringPolicy.metrics(style)
             for (month in listOf(false, true)) {
-                for ((widthDp, fontScale) in listOf(411f to 1f, 320f to 2f)) {
+                for ((widthDp, fontScale, compact) in listOf(
+                    Triple(411f, 1f, false),
+                    Triple(320f, 2f, false),
+                    Triple(320f, 2f, true),
+                )) {
                     val cellWidth = (widthDp - 36.6f - 60f) / 7f
                     for (label in labels) {
                         var factor = 1f
@@ -243,7 +257,13 @@ class PenCircleContainmentTest {
                         var steps = 0
                         while (steps < 60) {
                             // Compute the shared initial factor for this style/calendar/scale.
-                            val baseSizeSp = (if (month) 13.5f else 16.0f) *
+                            val baseFontSize = when {
+                                month && compact -> 12.5f
+                                month -> 13.5f
+                                compact -> 15.0f
+                                else -> 16.0f
+                            }
+                            val baseSizeSp = baseFontSize *
                                 LetteringPolicy.scale(style, LetteringRole.DIGIT)
                             val basePx = baseSizeSp * fontScale
                             val allBounds = (1..31).map { font.textBounds(it.toString(), basePx) }
@@ -264,22 +284,36 @@ class PenCircleContainmentTest {
                                 factor = factor,
                                 fontScale = fontScale,
                                 month = month,
+                                compact = compact,
                                 cellWidth = cellWidth,
                             )
                             if (result != null) break
                             steps++
                         }
                         val resolved = result
-                        assertNotNull("$style $label month=$month ${widthDp}dp/$fontScale no circle", resolved)
+                        assertNotNull(
+                            "$style $label month=$month compact=$compact ${widthDp}dp/$fontScale no circle",
+                            resolved,
+                        )
                         val radii = resolved!!.first
                         val inner = resolved.second
-                        val baseSizeSp = (if (month) 13.5f else 16.0f) *
+                        val baseFontSize = when {
+                            month && compact -> 12.5f
+                            month -> 13.5f
+                            compact -> 15.0f
+                            else -> 16.0f
+                        }
+                        val baseSizeSp = baseFontSize *
                             LetteringPolicy.scale(style, LetteringRole.DIGIT)
                         val basePx = baseSizeSp * fontScale
                         val fontPx = basePx * factor
                         val today = scaled(font.textBounds(label, basePx), factor)
                         val lineHeightPx = if (month) {
-                            HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP * fontScale * factor
+                            (if (compact) {
+                                HeaderMetrics.HANDWRITTEN_MONTH_DAY_COMPACT_LINE_HEIGHT_SP
+                            } else {
+                                HeaderMetrics.HANDWRITTEN_MONTH_DAY_LINE_HEIGHT_SP
+                            }) * fontScale * factor
                         } else {
                             basePx * metrics.lineHeightFactor * factor
                         }
@@ -297,12 +331,17 @@ class PenCircleContainmentTest {
                         )
                         for (point in cutPoints) {
                             assertTrue(
-                                "$style $label month=$month ${widthDp}dp/$fontScale outside inner curve",
+                                "$style $label month=$month compact=$compact ${widthDp}dp/$fontScale outside inner curve",
                                 PenCircleGeometry.contains(inner, point.x, point.y),
                             )
                         }
                         if (widthDp == 411f) {
-                            assertEquals("$style $label month=$month 411 factor", 1f, factor, 0f)
+                            assertEquals(
+                                "$style $label month=$month 411 factor",
+                                1f,
+                                factor,
+                                0f,
+                            )
                         }
                         assertTrue(radii.radiusX >= (inkRight - inkLeft) / 2f)
                         assertTrue(radii.radiusY >= (inkBottom - inkTop) / 2f)

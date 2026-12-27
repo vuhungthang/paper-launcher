@@ -74,6 +74,10 @@ class HomeGesturesTest {
                 otherPointerPressed = false,
             ),
         )
+        // Bounds are checked against the current (possibly grown) header size.
+        assertFalse(HomeGestures.pointInBounds(520f, 300f, width = 400, height = 400))
+        assertTrue(HomeGestures.pointInBounds(520f, 300f, width = 600, height = 600))
+        assertFalse(HomeGestures.pointInBounds(600f, 300f, width = 600, height = 600))
     }
 
     @Test

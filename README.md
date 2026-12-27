@@ -462,7 +462,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    taps keep using current `SystemClock.uptimeMillis()` and are never blocked longer than
    before; a second finger on the header cancels the gesture, and release must still be
    inside bounds, unconsumed, not long-pressed and within touch slop before it counts as
-   a tap (other paths such as Back/swipe keep their behaviour, and `beginAlphabet` clears
+   a tap; bounds are read from the current header size at release, so taps on the lower
+   part still work after the header grows (other paths such as Back/swipe keep their
+   behaviour, and `beginAlphabet` clears
    the timestamp when it changes screen); scrolling,
    scrubbing and swipes starting on the header are unchanged. Callbacks/receivers/observers
    are registered once in the retained ViewModel and unregistered in `onCleared`; there are
@@ -489,8 +491,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    the old rows and `appsLoaded` state, leaves the request pending via `RefreshQueue.release`,
    and retries up to `AppLoadRetryPolicy.MAX_ATTEMPTS` (3) with 250/500 ms delay only while
    the activity is resumed; while never loaded successfully and resumed it then retries
-   every 5 seconds at most 12 times (`MAX_SLOW_RETRIES`), and again on the next resume or
+   every 5 seconds for the first 12 tries (`MAX_SLOW_RETRIES`), then once per minute
+   (`CONTINUOUS_RETRY_DELAY_MS`), and again on the next resume or
    package event, while requests that arrived during a failed batch are still processed.
+   Pausing stops the slow loop.
    Before the first successful load All apps and the picker show "Loading apps…" instead of
    "No apps found"/"No more apps to add".
 7. **Long press.** Every favorite row and all-apps row uses `combinedClickable` plus a
@@ -579,8 +583,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     latest value in one `SharedPreferences.Editor.commit()` batch; `PreferenceWriteRetry`
     checks the boolean result and retries up to three times with a 50 ms sleep on IO
     without blocking the main thread or adding UI messages. If a failed batch has newer
-    waiting edits they are still tried once; cancelled batches are restored without
-    overwriting newer values, and failed settings retry on the next change or next resume. App loads return explicit
+    waiting edits, all newly waiting batches are tried once while failed keys stay
+    separate and are restored after no new work remains (newest wins on cancellation);
+    failed settings retry on the next change or next resume. App loads return explicit
     success/failure, keep old rows and the pending request on failure, and retry only while
     resumed. Favorites writes go through one
     ordered save queue: each save runs on IO, exceptions are caught per save, and later
@@ -1133,7 +1138,8 @@ variant, JUnit 4):
   sequence persists across instances.
 - `HomeGesturesTest` (6): header tap maps to All apps and long press maps to Options with
   right-edge zone priority and RTL left-edge/end-inset priority, clean single-finger release
-  rules (no second finger, no movement past slop, unconsumed, in bounds), favorites scroll
+  rules (no second finger, no movement past slop, unconsumed, in bounds read from current
+  grown header size), favorites scroll
   enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
@@ -1141,11 +1147,12 @@ variant, JUnit 4):
 - `PenCircleContainmentTest` (1): reads real bundled TTF glyph bounds, checks the inner
   sampled stroke curve contains the 15%-cut ink box for 22/25/27/28/7 in Patrick, Dancing,
   Caveat and Reenie, Week and Month, at 411 dp/100% (factor exactly 1, desired radii) and
-  320 dp/200%, including radius enlargement or shared-factor shrink.
+  320 dp/200% in both normal (16/13.5) and compact (15/12.5) sizes, including radius
+  enlargement or shared-factor shrink.
 - `AppLoadRetryPolicyTest` (3): limited retry attempts with 250/500 ms delays only while
   resumed, failed load releases the queue in-flight slot while keeping the request pending
-  and detects newer waiting requests, and slow retry is bounded to 12 attempts every 5
-  seconds only while resumed and unloaded.
+  and detects newer waiting requests, and slow retry is 5 seconds for the first 12 tries
+  then once per minute while resumed and unloaded.
 - `PreferenceWriteBufferTest` (6): waiting writes coalesce latest value per key into one
   batch, ordered in-flight/newer batches stay separate, failed batch restore keeps newer
   pending values, successful waiting batch supersedes failed keys while retaining failed

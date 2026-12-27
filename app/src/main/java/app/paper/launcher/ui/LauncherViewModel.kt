@@ -438,7 +438,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshAppsOnResume()
         refreshMotionScale()
         reloadFavoritesIfNeeded()
-        startSettingsWriterIfNeeded()
+        retryPendingSettingsOnResume()
     }
 
     fun onActivityPaused() {
@@ -665,7 +665,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                     slowRetries = slowRetries,
                                 )
                             ) {
-                                delay(AppLoadRetryPolicy.SLOW_RETRY_DELAY_MS)
+                                delay(AppLoadRetryPolicy.slowRetryDelayMs(slowRetries))
                                 if (!activityResumed) break
                                 slowRetries++
                                 val slowOk = try {
@@ -922,6 +922,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun retryPendingSettingsOnResume() {
+        val active = settingsWriteJob
+        if (active?.isActive == true) {
+            viewModelScope.launch {
+                active.join()
+                startSettingsWriterIfNeeded()
+            }
+        } else {
+            startSettingsWriterIfNeeded()
+        }
+    }
+
     private suspend fun writeSettingsBatch(
         batch: Map<String, Any>,
         allowRetries: Boolean,
@@ -945,6 +957,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun mergeNewerFirst(
+        newer: Map<String, Any>,
+        older: Map<String, Any>,
+    ): Map<String, Any> {
+        val merged = LinkedHashMap<String, Any>(newer)
+        for ((key, value) in older) {
+            if (!merged.containsKey(key)) merged[key] = value
+        }
+        return merged
+    }
+
     private suspend fun drainSettingsWrites() {
         while (settingsBuffer.hasPending()) {
             val batch = settingsBuffer.takeBatch()
@@ -959,29 +982,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 false
             }
             if (saved) continue
-            val waiting = settingsBuffer.takeBatch()
-            if (waiting.isEmpty()) {
+            var toAttempt = settingsBuffer.takeBatch()
+            if (toAttempt.isEmpty()) {
                 settingsBuffer.restoreAfterFailure(batch)
                 return
             }
-            val waitingSaved = try {
-                writeSettingsBatch(waiting, allowRetries = false)
-            } catch (t: Throwable) {
-                if (t is CancellationException) {
-                    settingsBuffer.restoreAfterFailure(waiting)
-                    settingsBuffer.restoreAfterFailure(batch)
-                    throw t
+            var failedRemaining: Map<String, Any> = batch
+            while (true) {
+                val attemptSaved = try {
+                    writeSettingsBatch(toAttempt, allowRetries = false)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) {
+                        settingsBuffer.restoreAfterFailure(
+                            mergeNewerFirst(toAttempt, failedRemaining),
+                        )
+                        throw t
+                    }
+                    false
                 }
-                false
+                failedRemaining = if (attemptSaved) {
+                    failedRemaining.filterKeys { key -> key !in toAttempt.keys }
+                } else {
+                    mergeNewerFirst(toAttempt, failedRemaining)
+                }
+                val next = settingsBuffer.takeBatch()
+                if (next.isEmpty()) break
+                toAttempt = next
             }
-            if (waitingSaved) {
-                val superseded = waiting.keys
-                settingsBuffer.restoreAfterFailure(
-                    batch.filterKeys { key -> key !in superseded },
-                )
-            } else {
-                settingsBuffer.restoreAfterFailure(waiting)
-                settingsBuffer.restoreAfterFailure(batch)
+            if (failedRemaining.isNotEmpty()) {
+                settingsBuffer.restoreAfterFailure(failedRemaining)
             }
             return
         }

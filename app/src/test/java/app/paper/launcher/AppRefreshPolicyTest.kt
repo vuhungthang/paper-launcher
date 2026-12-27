@@ -315,14 +315,21 @@ class AppLoadRetryPolicyTest {
     }
 
     @Test
-    fun slowRetryOnlyWhileUnloadedResumedAndAtMostTwelveTimes() {
+    fun slowRetryStaysFrequentThenContinuesEveryMinuteWhileUnloadedAndResumed() {
         assertEquals(5_000L, AppLoadRetryPolicy.SLOW_RETRY_DELAY_MS)
         assertEquals(12, AppLoadRetryPolicy.MAX_SLOW_RETRIES)
+        assertEquals(60_000L, AppLoadRetryPolicy.CONTINUOUS_RETRY_DELAY_MS)
         assertTrue(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 0))
         assertTrue(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 11))
-        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 12))
-        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(false, false, 0))
+        assertTrue(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 12))
+        assertTrue(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, false, 100))
+        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(false, false, 12))
         assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, true, 0))
+        assertFalse(AppLoadRetryPolicy.shouldSlowRetryWhileUnloaded(true, true, 12))
+        assertEquals(5_000L, AppLoadRetryPolicy.slowRetryDelayMs(0))
+        assertEquals(5_000L, AppLoadRetryPolicy.slowRetryDelayMs(11))
+        assertEquals(60_000L, AppLoadRetryPolicy.slowRetryDelayMs(12))
+        assertEquals(60_000L, AppLoadRetryPolicy.slowRetryDelayMs(100))
     }
 }
 

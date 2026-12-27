@@ -29,6 +29,18 @@ object HomeGestures {
         inBounds &&
         !otherPointerPressed
 
+    fun pointInBounds(
+        x: Float,
+        y: Float,
+        width: Int,
+        height: Int,
+    ): Boolean = width > 0 &&
+        height > 0 &&
+        x >= 0f &&
+        x < width.toFloat() &&
+        y >= 0f &&
+        y < height.toFloat()
+
     fun favoritesScrollEnabled(maxScrollPx: Int): Boolean =
         maxScrollPx in 1 until Int.MAX_VALUE
 
