@@ -211,4 +211,18 @@ class DefaultFavoritesTest {
         assertEquals(6, picked.size)
         assertEquals((1..6).map { "com.acme.app$it" }, picked.map { it.packageName })
     }
+
+    @Test
+    fun pick_matchesAndOrdersUsingPrecomputedKeys() {
+        val installed = listOf(
+            app("com.b.phone", "  ĐIỆN THOẠI  "),
+            app("com.a.phone", "Điện thoại"),
+            app("com.google.android.apps.messaging", "Messages"),
+        )
+        val picked = DefaultFavorites.pick(installed, mainUserSerial = 0L)
+        assertEquals(
+            listOf("com.a.phone", "com.google.android.apps.messaging"),
+            picked.map { it.packageName },
+        )
+    }
 }

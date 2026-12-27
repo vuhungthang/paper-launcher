@@ -18,7 +18,9 @@ object DefaultFavorites {
         val exactPackages: List<String>,
         val packageHints: List<String>,
         val labelHints: List<String>,
-    )
+    ) {
+        val normalizedLabelHints: List<String> = labelHints.map { TextNormalizer.normalize(it) }
+    }
 
     val slotIds: List<String> = listOf(
         SLOT_PHONE, SLOT_MESSAGES, SLOT_CAMERA, SLOT_MAPS, SLOT_MUSIC, SLOT_NOTES,
@@ -115,7 +117,7 @@ object DefaultFavorites {
                 .sortedWith(
                     compareBy<Pair<Int, AppEntry>>(
                         { it.first },
-                        { AppAlphabet.sortKey(it.second.displayLabel) },
+                        { it.second.sortKey },
                         { it.second.packageName },
                         { it.second.activityName },
                     )
@@ -138,8 +140,8 @@ object DefaultFavorites {
         if (preferredIndex >= 0) return -1000 + preferredIndex
         if (slot.exactPackages.any { it.equals(pkg, ignoreCase = true) }) return 0
         val packageHint = slot.packageHints.firstOrNull { pkg.contains(it) }
-        val label = TextNormalizer.normalize(app.displayLabel).trim()
-        val labelHints = slot.labelHints.map { TextNormalizer.normalize(it) }
+        val label = app.sortKey
+        val labelHints = slot.normalizedLabelHints
         val exactLabel = labelHints.any { it == label }
         val containsLabel = labelHints.any { it.isNotEmpty() && label.contains(it) }
         return when {

@@ -516,7 +516,9 @@ APK:
   missing (`StorageRead.Missing`: only a definite no-such-file result), unreadable/oversized
   (`StorageRead.Unreadable`: permission/IO errors, non-regular files, oversize) and content.
   Both missing is a healthy first start; corrupt primary with a good backup heals both; a
-  good backup/primary beside an unreadable copy is loaded read-only without healing. Both
+  clean good primary rewrites a missing or proven-corrupt backup once after load (never
+  when either copy is unreadable); a good backup/primary beside an unreadable copy is
+  loaded read-only without healing. Both
   unreadable returns `FavoritesLoadOutcome.Unreadable`: the ViewModel makes up to three load
   attempts (initial plus two 50 ms retries), retrying a single-copy read failure the same
   way and then falling back to read-only; complete failure leaves Home usable, writes
@@ -524,11 +526,13 @@ APK:
   start) restores the real favorites. Explicit edits in that state stay in memory
   only and show a quiet message. `save` returns whether the primary write was accepted;
   the save worker warns when it fails, ignores backup-only failure after a good primary,
-  and retries only on the next edit. When a partial primary has fewer readable favorites than
-  a valid backup, the more complete backup is chosen and written to both; when the partial
-  primary has at least as many, it wins and is written to both. Storage errors are caught;
-  a valid clean empty primary is preferred over an old backup so removed favorites are not
-  resurrected; save exceptions are contained per queued save.
+  and retries only on the next edit. Only a primary whose load skipped malformed lines can
+  lose to a valid backup: if that malformed primary has fewer readable favorites (or is
+  empty) than the backup, the more complete backup is chosen and written to both;
+  otherwise the malformed primary wins and is written to both. A clean primary with no
+  malformed lines always wins even when it is shorter than a valid backup, so a clean
+  empty primary is never replaced by an older longer backup. Storage errors are caught;
+  save exceptions are contained per queued save.
 - **Launch failure**: `LauncherApps.startMainActivity` failures (gone, disabled, paused
   profile, `ActivityNotFoundException`, `SecurityException`, etc.) are caught; a quiet
   message ("Couldn't open <name>") appears for ~2.6 s and the list refreshes; nothing
@@ -584,12 +588,12 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 150 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 153 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (150 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (153 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -611,10 +615,10 @@ variant, JUnit 4):
   OFL texts.
 - `DateFormattingTest` (6): weekday/month formatting, timezone crossing midnight, date
   boundary at midnight, exact one-shot next-midnight delay, locale, leap day.
-- `DefaultFavoritesTest` (10): Pixel-like defaults, resolved role/intent/category hints win
+- `DefaultFavoritesTest` (11): Pixel-like defaults, resolved role/intent/category hints win
   over static names, hints beat static matches, never uninstalled, zero matches valid,
   missing categories, localized equivalents, ignores work profile/own package, no
-  duplicates, never over six.
+  duplicates, never over six, and matching/ordering uses the precomputed AppEntry keys.
 - `EdgeScrubControllerTest` (2): down/move/up changes only on letter change, cancel ends
   without change and the next scrub works fresh.
 - `EdgeStripGeometryTest` (2): touch area and full exclusion rect are identical,
@@ -641,16 +645,19 @@ variant, JUnit 4):
   list (1024 four-byte codepoint identifiers, 100-codepoint labels) round-trips through
   `writeFiles`/`readStorage`; `writeFiles` returns false with backup untouched on primary
   failure and returns true after a good primary write even when backup fails.
-- `FavoritesRepositoryTest` (22): missing storage, save/load, wrong-type primary fallback +
-  heal, truncated primary fallback, partial primary with a more complete backup prefers the
-  backup and heals both, partial primary richer than backup keeps primary and heals backup,
-  clean empty primary not overwritten, both damaged, missing primary, throwing read then
-  later load works, both-unreadable retry/recovery without writes, primary unreadable with
-  good backup read-only, primary valid with unreadable backup read-only, first start both
-  missing, corrupt primary with good backup heals, save primary failure returns false with
-  copies unchanged, backup failure after good primary returns true, failure followed by a
-  good save retries on next call, save exception then later save works, clamp at 12 and
-  keep hidden entries, drops negative user ids, edit sequence persists across instances.
+- `FavoritesRepositoryTest` (24): missing storage, save/load, wrong-type primary fallback +
+  heal, truncated primary fallback, malformed partial primary with a more complete backup
+  prefers the backup and heals both, malformed partial primary richer than backup keeps
+  primary and heals backup, clean empty primary with a longer valid backup is not
+  overwritten, clean primary with missing/corrupt backup rewrites backup once, clean
+  primary with unreadable backup is read-only without healing, both damaged, missing
+  primary, throwing read then later load works, both-unreadable retry/recovery without
+  writes, primary unreadable with good backup read-only, primary valid with unreadable
+  backup read-only, first start both missing, corrupt primary with good backup heals, save
+  primary failure returns false with copies unchanged, backup failure after good primary
+  returns true, failure followed by a good save retries on next call, save exception then
+  later save works, clamp at 12 and keep hidden entries, drops negative user ids, edit
+  sequence persists across instances.
 - `HomeGesturesTest` (4): favorites scroll enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and

@@ -120,15 +120,6 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun load_validEmptyPrimaryWithCleanBackup_doesNotResurrectOldFavorites() {
-        val empty = FavoritesCodec.encode(FavoritesData(true, emptyList()))
-        val storage = FakeStorage(primary = empty, backup = FavoritesCodec.encode(data))
-        val loaded = FavoritesRepository(storage).load()
-        assertTrue(loaded.favorites.isEmpty())
-        assertTrue(loaded.initialized)
-    }
-
-    @Test
     fun load_damagedPrimaryAndDamagedBackup_returnsEmptyWithoutCrashing() {
         val storage = FakeStorage(primary = "{not valid", backup = "also broken\nlines")
         val loaded = FavoritesRepository(storage).load()
@@ -228,6 +219,44 @@ class FavoritesRepositoryTest {
         assertEquals(1, storage.writes)
         assertEquals(encoded, storage.primary)
         assertEquals(encoded, storage.backup)
+    }
+
+    @Test
+    fun load_cleanPrimaryMissingBackupRewritesBackupOnce() {
+        val encoded = FavoritesCodec.encode(data)
+        val storage = FakeStorage(primary = encoded, backup = null)
+        val repo = FavoritesRepository(storage)
+        assertEquals(data, repo.load())
+        assertEquals(1, storage.writes)
+        assertEquals(encoded, storage.primary)
+        assertEquals(encoded, storage.backup)
+
+        assertEquals(data, repo.load())
+        assertEquals(1, storage.writes)
+    }
+
+    @Test
+    fun load_cleanPrimaryCorruptBackupRewritesBackupOnce() {
+        val encoded = FavoritesCodec.encode(data)
+        val storage = FakeStorage(primary = encoded, backup = "{broken")
+        val repo = FavoritesRepository(storage)
+        assertEquals(data, repo.load())
+        assertEquals(1, storage.writes)
+        assertEquals(encoded, storage.primary)
+        assertEquals(encoded, storage.backup)
+
+        assertEquals(data, repo.load())
+        assertEquals(1, storage.writes)
+    }
+
+    @Test
+    fun load_validEmptyPrimaryWithCleanBackup_doesNotResurrectOldFavorites() {
+        val empty = FavoritesCodec.encode(FavoritesData(true, emptyList()))
+        val storage = FakeStorage(primary = empty, backup = FavoritesCodec.encode(data))
+        val loaded = FavoritesRepository(storage).load()
+        assertTrue(loaded.favorites.isEmpty())
+        assertTrue(loaded.initialized)
+        assertEquals(0, storage.writes)
     }
 
     @Test

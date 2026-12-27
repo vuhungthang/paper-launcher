@@ -87,6 +87,8 @@ class FavoritesRepository(private val storage: FavoritesStorage) {
                     return FavoritesLoadOutcome.Loaded(backupValid.data)
                 }
                 heal(primary.data)
+            } else if (backup !is DecodeResult.Valid) {
+                heal(primary.data)
             }
             return FavoritesLoadOutcome.Loaded(primary.data)
         }
