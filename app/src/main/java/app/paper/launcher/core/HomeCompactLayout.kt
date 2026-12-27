@@ -9,6 +9,7 @@ data class HomeCompactPlan(
 object HomeCompactLayout {
     const val ROW_HEIGHT_DP = 48f
     const val TOP_GAP_DP = 8f
+    const val NORMAL_TOP_PADDING_DP = 12f
 
     fun plan(
         availableHeightDp: Float,
@@ -36,4 +37,24 @@ object HomeCompactLayout {
 
     fun hasOverflow(contentHeightPx: Int, viewportHeightPx: Int): Boolean =
         viewportHeightPx > 0 && contentHeightPx > viewportHeightPx
+
+    /**
+     * Height the favorites need from the existing compact/normal layout metrics so the
+     * header policy can shrink the header before stealing favorite space.
+     */
+    fun requiredFavoritesHeightDp(
+        visibleCount: Int,
+        compact: Boolean,
+        bottomInsetDp: Float,
+    ): Float {
+        val rows = visibleCount.coerceAtLeast(0)
+        if (rows == 0) return 0f
+        val inset = bottomInsetDp.coerceAtLeast(0f)
+        return if (compact) {
+            TOP_GAP_DP + rows * ROW_HEIGHT_DP + inset
+        } else {
+            NORMAL_TOP_PADDING_DP + rows * HomeMetrics.ROW_HEIGHT_DP +
+                HomeMetrics.BOTTOM_GAP_DP + inset
+        }
+    }
 }

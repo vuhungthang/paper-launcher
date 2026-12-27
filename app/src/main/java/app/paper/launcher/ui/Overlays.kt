@@ -49,6 +49,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.CalendarStyle
+import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.ListLayoutPolicy
@@ -179,6 +181,30 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             }
         }
         Spacer(Modifier.height(28.dp))
+        SectionLabel("Clock", look)
+        OptionGroup(
+            options = listOf(
+                "None" to (vm.clockStyle == ClockStyle.NONE),
+                "Digital" to (vm.clockStyle == ClockStyle.DIGITAL),
+                "Words" to (vm.clockStyle == ClockStyle.WORDS),
+                "Analog" to (vm.clockStyle == ClockStyle.ANALOG),
+            ),
+            look = look,
+            onSelect = { index -> vm.updateClockStyle(ClockStyle.entries[index]) },
+        )
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("Calendar", look)
+        OptionGroup(
+            options = listOf(
+                "Full date" to (vm.calendarStyle == CalendarStyle.FULL),
+                "Short date" to (vm.calendarStyle == CalendarStyle.SHORT),
+                "Week" to (vm.calendarStyle == CalendarStyle.WEEK),
+                "Month" to (vm.calendarStyle == CalendarStyle.MONTH),
+            ),
+            look = look,
+            onSelect = { index -> vm.updateCalendarStyle(CalendarStyle.entries[index]) },
+        )
+        Spacer(Modifier.height(28.dp))
         SectionLabel("Favorites", look)
         if (vm.favorites.isEmpty()) {
             BasicText(
@@ -214,6 +240,24 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         Spacer(Modifier.height(28.dp))
         SectionLabel("Default home app", look)
         TextAction("Change default home app", look) { vm.openHomeSettings() }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionGroup(
+    options: List<Pair<String, Boolean>>,
+    look: PaperLook,
+    onSelect: (Int) -> Unit,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().selectableGroup().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        options.forEachIndexed { index, (label, selected) ->
+            StyleOption(label, selected, look) { onSelect(index) }
+        }
     }
 }
 

@@ -5,6 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -17,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,7 +31,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import app.paper.launcher.core.DateFormatting
+import app.paper.launcher.core.HeaderFormatting
 import app.paper.launcher.core.Motion
+import app.paper.launcher.core.TimeScheduling
 import java.time.ZonedDateTime
 import java.util.TimeZone
 import kotlinx.coroutines.delay
@@ -53,15 +60,49 @@ fun PaperApp(vm: LauncherViewModel) {
 
     val locale = LocalConfiguration.current.locales[0]
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
-    // One-shot wake at the next local midnight; system time/date/zone/locale broadcasts
-    // and resume refresh handle everything else. No constantly polling timer.
+    var hourFormatTick by remember { mutableIntStateOf(0) }
+    val is24Hour = remember(locale, hourFormatTick) {
+        android.text.format.DateFormat.is24HourFormat(context)
+    }
     val currentDate = now.toLocalDate()
     val currentZone = now.zone
-    LaunchedEffect(currentDate, currentZone) {
-        val nowZoned = ZonedDateTime.now()
-        val waitMs = DateFormatting.millisUntilNextMidnight(nowZoned) + 50L
-        if (waitMs > 0L) delay(waitMs)
-        now = ZonedDateTime.now()
+    val labels = remember(currentDate, locale) { DateFormatting.format(now, locale) }
+    val effectiveClock = remember(vm.clockStyle, locale) {
+        HeaderFormatting.effectiveClock(vm.clockStyle, locale)
+    }
+    val homeVisible = vm.screen == LauncherScreen.HOME &&
+        !vm.showOptions &&
+        vm.picker == null
+    val minuteActive = TimeScheduling.minuteTickActive(
+        activityResumed = vm.activityResumed,
+        homeVisible = homeVisible,
+        clock = effectiveClock,
+    )
+    // Minute tick only while home is visible with a clock; otherwise one-shot midnight
+    // wake while resumed. Nothing is scheduled in the background and no wake lock is held.
+    LaunchedEffect(
+        minuteActive,
+        vm.activityResumed,
+        currentDate,
+        currentZone,
+        locale,
+        vm.clockStyle,
+        hourFormatTick,
+    ) {
+        if (!vm.activityResumed) return@LaunchedEffect
+        if (minuteActive) {
+            now = ZonedDateTime.now()
+            while (true) {
+                val waitMs = TimeScheduling.millisUntilNextMinute(ZonedDateTime.now())
+                delay(waitMs)
+                now = ZonedDateTime.now()
+            }
+        } else {
+            val nowZoned = ZonedDateTime.now()
+            val waitMs = DateFormatting.millisUntilNextMidnight(nowZoned)
+            if (waitMs > 0L) delay(waitMs)
+            now = ZonedDateTime.now()
+        }
     }
     LaunchedEffect(vm.dateRefreshTick) {
         now = ZonedDateTime.now()
@@ -72,6 +113,7 @@ fun PaperApp(vm: LauncherViewModel) {
                 if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
                     runCatching { TimeZone.setDefault(null) }
                 }
+                hourFormatTick++
                 now = ZonedDateTime.now()
             }
         }
@@ -82,9 +124,23 @@ fun PaperApp(vm: LauncherViewModel) {
             addAction(Intent.ACTION_LOCALE_CHANGED)
         }
         runCatching { context.registerReceiver(receiver, filter) }
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+        val hourFormatObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                hourFormatTick++
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.TIME_12_24),
+                false,
+                hourFormatObserver,
+            )
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+            runCatching { context.contentResolver.unregisterContentObserver(hourFormatObserver) }
+        }
     }
-    val labels = remember(now, locale) { DateFormatting.format(now, locale) }
 
     BackHandler(enabled = true) {
         when {
@@ -105,7 +161,15 @@ fun PaperApp(vm: LauncherViewModel) {
                 label = "screen",
             ) { screen ->
                 when (screen) {
-                    LauncherScreen.HOME -> HomeScreen(vm, look, labels, Modifier.fillMaxSize())
+                    LauncherScreen.HOME -> HomeScreen(
+                        vm = vm,
+                        look = look,
+                        labels = labels,
+                        now = now,
+                        locale = locale,
+                        is24Hour = is24Hour,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     LauncherScreen.ALL_APPS -> AllAppsScreen(vm, look, labels, Modifier.fillMaxSize())
                 }
             }

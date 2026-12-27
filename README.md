@@ -211,14 +211,44 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    returning from the system settings screen. One activity hosts everything. A
    `BackHandler` is always enabled: Back closes the topmost overlay/picker/options/all-apps
    or search step and on plain home consumes and does nothing.
-2. **Home screen.** Weekday + month/day come from `java.time` with the current `Locale`,
-   updated by system broadcasts (`TIME_CHANGED`, `TIMEZONE_CHANGED` — which clears the
-   cached default zone — `DATE_CHANGED`, `LOCALE_CHANGED`), on resume, and by a single
-   one-shot scheduled wake at the next local midnight
-   (`DateFormatting.millisUntilNextMidnight`); there is no per-minute broadcast and no
-   polling loop. Both the home and all-apps screens read the same labels state, so the
-   date rolls over on both after midnight. Mark is a Compose vector path from the design
-   SVG. Favorites are text only, no icons/dividers. No unread dot.
+2. **Home screen.** The default header (clock **None**, calendar **Full date**) is
+   pixel-identical to version 1: weekday + month/day from `java.time` with the current
+   `Locale`, the handwritten mark, and the same spacing. Two saved settings below Style
+   add header choices: **CLOCK** — None (default), Digital (serif Newsreader numerals,
+   follows the system 12/24-hour setting via `DateFormat.is24HourFormat`, skeleton `Hm`
+   / `hm` with the AM/PM marker removed), Words (time in English words), Analog (a small
+   52 dp thin-line Canvas face in ink with hour/minute hands, no numerals); **CALENDAR** —
+   Full date (default, existing code), Short date (one line from
+   `DateFormat.getBestDateTimePattern(locale, "EEEMMMd")`), Week (locale first day, row of
+   seven narrow weekday names + day numbers with today marked), Month (locale first day and
+   month/weekday names, 4–6 week grid with today marked). Any clock combines with any
+   calendar using the existing Inter/Newsreader fonts, ink/accent colours and spacing:
+   no cards, borders, icons, new colours, calendar events, `READ_CALENDAR` or permissions.
+   Today is marked by weight 600 plus a small accent mark, never colour alone. Words is
+   English-only (`locale.language == "en"`); other locales fall back to Digital. Exact
+   Words rule: `00:00` = "midnight", `12:00` = "noon"; at minute 0 = "<hour> o'clock";
+   15 = "quarter past <hour>"; 30 = "half past <hour>"; 45 = "quarter to <next hour>";
+   1–29 = "<n> past <hour>" (number words 1–29, hyphenated 21–29); 31–59 = "<60−minute> to
+   <next hour>"; hours wrap 12 → 1 (e.g. 9:40 = "twenty to ten", 9:59 = "one to ten").
+   Header heights are measured with Compose `TextMeasurer` at the real width/font scale and
+   combined with fixed spacing constants; `HomeCompactLayout.requiredFavoritesHeightDp`
+   gives the compact/normal space favorites need. If space is tight the header falls back
+   in the defined order Month → Week → Short date, then Analog/Words → Digital (e.g. Month +
+   Analog → Week + Analog → Short + Analog → Short + Digital); if even the smallest does not
+   fit, the smallest is used and the existing compact favorite scrolling keeps favorites
+   reachable. Words reserves the measured widest wording so the header does not jump per
+   minute. Time updates exactly at minute boundaries only while the activity is resumed,
+   home is visible (not all-apps/options/picker) and a clock is shown
+   (`TimeScheduling.millisUntilNextMinute`); otherwise a single one-shot next-midnight wake
+   runs only while resumed — no background work, seconds, polling loop or wake locks. Time,
+   date, time-zone and locale broadcasts, a `Settings.System.TIME_12_24` observer, and
+   resume react immediately. Each header choice is one accessible button node with one
+   combined time + date description (grid cells are cleared from semantics; no live region
+   and no per-minute announcement), and keeps the existing tap/all-apps and "Home options"
+   actions. Choices use the existing `paper` SharedPreferences store (keys `clock` and
+   `calendar`); missing/unknown stored values fall back to None/Full date and existing
+   installs keep the defaults. The all-apps header is unchanged. Mark is a Compose vector
+   path from the design SVG. Favorites are text only, no icons/dividers. No unread dot.
 3. **Favorites.** First run seeds up to six defaults from installed launcher activities in
    the main profile. Resolution is layered: Android role/default intents and launcher
    categories are resolved on the device first (`LauncherApps.resolveActivity` /
@@ -322,7 +352,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Paper is not default, **Set as default launcher** near the top above Style (role dialog
    via `RoleManager` with the settings fallbacks described above; absent when default);
    the Mono/Paper switch (one selectable control group; applies immediately and is
-   persisted with `commit()` off the main thread); the favorite editor (up/down reorder,
+   persisted with `commit()` off the main thread); two quiet option rows below Style for
+   **CLOCK** (None / Digital / Words / Analog) and **CALENDAR** (Full date / Short date /
+   Week / Month), in the same quiet selected/unselected text style as Mono/Paper and
+   persisted through the same preference store; the favorite editor (up/down reorder,
    Replace, Remove, Add with searchable app picker; hidden/overflow entries are labelled
    "Not shown" and can be removed; Add is offered only when fewer than six favorites are
    visible); and a quiet bottom **Change default home app** row (`Settings.ACTION_HOME_SETTINGS`
@@ -355,7 +388,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     (favorites/style load and save, app list load, reducer, suspension checks, default hint
     resolution, animation-scale reads run on `Dispatchers.IO`/`Dispatchers.Default`; the
     picker and all-apps search results are computed in background and published with
-    equality guards). Favorites writes go through one
+    equality guards). Header candidate heights are measured once per width/density/font
+    scale/locale/look/choices (TextMeasurer); Words reserves its widest wording and only
+    Digital's changing text is remeasured per minute, while the minute timer itself exists
+    only while resumed and home is visible. Favorites writes go through one
     ordered save queue: each save runs on IO, exceptions are caught per save, and later
     saves still run; the initial read is enqueued before any save (edits and full-removal
     signals arriving before the read completes are queued as mutations and applied on top
@@ -630,43 +666,75 @@ app/src/main/java/app/paper/launcher/
                                     refresh decision, single RefreshQueue coalescing
     AppLoadReducer.kt               off-main app-list reduce: keys, alphabet, defaults,
                                     reconcile, full/query AppListGrouping (sections + headers)
+    HeaderSetting.kt                ClockStyle / CalendarStyle stored values + defaults,
+                                    HeaderChoice
+    HeaderFormatting.kt             DatePatternProvider interface, English-only TimeWords
+                                    (exact rule), digital/short-date formatting (no AM/PM),
+                                    effective clock locale fallback, spoken time
+    CalendarGrid.kt                 locale WeekFields first day, narrow weekday names,
+                                    locale day labels, week row and month grid (4–6 weeks)
+    HeaderLayoutPolicy.kt           Month→Week→Short then Analog/Words→Digital fallback
+                                    candidates/selection, measured height composition,
+                                    TimeScheduling minute-boundary delay + active gate
     Contrast.kt                     WCAG contrast helpers
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
                                     suspension checks, launch/app info, user id→serial,
                                     RoleManager state/request intent, resume observation
                                     (locale, profile quiet state, package change probe)
+    AndroidDatePatternProvider.kt   android.text.format.DateFormat.getBestDateTimePattern
     FileFavoriteStorage.kt          atomic dual-file storage, 256 KiB capped reads
   ui/
     LauncherViewModel.kt            state with equality guards, IO/Default coroutines,
                                     refresh queue, resume checks, role state/dialog result,
-                                    ordered save queue, pending edits, full-removal matching,
-                                    callbacks/broadcasts, actions
+                                    clock/calendar preferences, ordered save queue, pending
+                                    edits, full-removal matching, callbacks/broadcasts, actions
     PaperTheme.kt                   four looks, static font families per used weight
-    PaperApp.kt                     edge-to-edge, system bars, date broadcasts (no TIME_TICK),
-                                    one-shot midnight, back handling, overlays
+    PaperApp.kt                     edge-to-edge, system bars, date/time broadcasts, 12/24
+                                    observer, resume-aware minute/midnight scheduling,
+                                    back handling, overlays
     Components.kt                   insets, mark, paper surface/grain (one shared cached
                                     brush per dark/light look), date header, actions,
                                     search, message
-    HomeScreen.kt                   home layout, swipe up / long-press empty space
+    HomeScreen.kt                   home layout, measured header slot/choice, swipe up /
+                                    long-press empty space
+    HomeHeader.kt                   TextMeasurer header selection, digital/words/analog
+                                    clock, full/short/week/month calendar, single semantics
     AllAppsScreen.kt                compact date, search, grouped LazyColumn, scroll-to-letter
                                     (grouping supplied by the ViewModel; offscreen mask layer
                                     only when fades/inset/peek are active)
     AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
-    Overlays.kt                     context menu, home options panel (RoleManager top row and
-                                    ActivityResult launcher), favourite picker
+    Overlays.kt                     context menu, home options panel (RoleManager top row,
+                                    CLOCK/CALENDAR option rows, ActivityResult launcher),
+                                    favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 169 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 188 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (169 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (188 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
   includes weekday and month-day.
+- `TimeWordsTest` (3): noon/midnight, quarter/half/past/to wording including 9:40 and
+  9:59, and widest candidate phrases used to reserve the Words header height.
+- `HeaderSettingTest` (1): ClockStyle/CalendarStyle defaults and stored-value parsing
+  (missing/blank/garbage fall back to None/Full date; case/whitespace parsed).
+- `HomeCompactHeaderHeightTest` (1): requiredFavoritesHeightDp from compact/normal
+  HomeCompactLayout/HomeMetrics values, zero favorites.
+- `HeaderFormattingTest` (4): Digital `Hm`/`hm` skeletons by 12/24-hour with AM/PM marker
+  stripped (quoting preserved), Short date best-pattern skeleton order/names
+  (US/GB French), Words fallback to Digital outside English, spoken time.
+- `CalendarGridTest` (5): locale first day (US Sunday/GB Monday) and narrow weekday
+  labels, week row starting on locale first day with today marked, August 2026 six-week
+  month grid, leap February 2024 29 days, localized month names.
+- `HeaderLayoutPolicyTest` (5): fallback order Month→Week→Short then Analog/Words→Digital,
+  first fitting candidate / smallest fallback, measured height composition constants,
+  minute tick active only when resumed + home visible + clock shown, next-minute delay
+  landing on the minute boundary.
 - `AppLoadReducerTest` (6): equal state does not rewrite favorites, changed label /
   system flag / suspended flag with the same keys are distinct states, defaults only seed
   on readable uninitialized stores, reconcile hides missing/suspended/overflow without
@@ -829,6 +897,16 @@ the Pixel 7 in the later device step:
   search/grouping updates under load.
 - Shared cached grain brush output matching the previous per-surface bitmaps, and the
   conditional all-apps offscreen layer producing identical fade pixels.
+- Home header choices on device: default None/Full date pixel identity, every clock ×
+  calendar combination in all four looks, Analog thin-line face, week/month grids with
+  today marked by weight + mark, TalkBack single header description (no per-cell nodes, no
+  per-minute announcement), measured fallback in landscape/split/200% font keeping
+  favorites reachable, stored choices surviving restart with unknown values falling back,
+  minute-boundary updates and immediate reaction to time/time-zone/12-24-hour/date/locale
+  changes and resume, no timer work while backgrounded/all-apps/options/picker, and the
+  all-apps header remaining unchanged.
+- `DateFormat.getBestDateTimePattern` output compatibility with `java.time` formatting
+  for non-English locale short-date and digital-time patterns on device.
 
 ## Optional ideas (not built in v1)
 

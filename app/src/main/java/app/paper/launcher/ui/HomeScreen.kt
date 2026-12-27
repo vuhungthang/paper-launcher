@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
+import app.paper.launcher.core.CalendarStyle
+import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DateLabels
 import app.paper.launcher.core.HomeCompactLayout
 import app.paper.launcher.core.HomeGestures
@@ -49,6 +51,8 @@ import app.paper.launcher.core.HomeMetrics
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
+import java.time.ZonedDateTime
+import java.util.Locale
 import kotlin.math.abs
 
 @Composable
@@ -56,6 +60,9 @@ fun HomeScreen(
     vm: LauncherViewModel,
     look: PaperLook,
     labels: DateLabels,
+    now: ZonedDateTime,
+    locale: Locale,
+    is24Hour: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -75,6 +82,30 @@ fun HomeScreen(
             bottomGapDp = HomeMetrics.BOTTOM_GAP_DP,
         )
         val visibleFavorites = vm.visibleFavorites
+        val defaultHeader = vm.clockStyle == ClockStyle.NONE &&
+            vm.calendarStyle == CalendarStyle.FULL
+        val headerWidthPx = with(density) {
+            maxWidth.roundToPx() - startPad.roundToPx() - endPad.roundToPx()
+        }.coerceAtLeast(1)
+        val headerState = if (defaultHeader) {
+            null
+        } else {
+            rememberHomeHeaderState(
+                clockStyle = vm.clockStyle,
+                calendarStyle = vm.calendarStyle,
+                look = look,
+                labels = labels,
+                now = now,
+                locale = locale,
+                is24Hour = is24Hour,
+                compact = compactHeight,
+                headerWidthPx = headerWidthPx,
+                availableHeightDp = maxHeight.value,
+                bottomInsetDp = insets.bottom.value,
+                visibleFavorites = visibleFavorites.size,
+                topPadDp = topPad.value,
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -159,20 +190,41 @@ fun HomeScreen(
                 }
         ) {
             Column(Modifier.fillMaxSize()) {
-                DateHeader(
-                    look = look,
-                    labels = labels,
-                    compact = compactHeight,
-                    showMark = true,
-                    onClick = vm::openAllApps,
-                    actions = listOf(
-                        CustomAccessibilityAction("Home options") {
-                            vm.openOptions()
-                            true
-                        }
-                    ),
-                    modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
-                )
+                if (headerState == null) {
+                    DateHeader(
+                        look = look,
+                        labels = labels,
+                        compact = compactHeight,
+                        showMark = true,
+                        onClick = vm::openAllApps,
+                        actions = listOf(
+                            CustomAccessibilityAction("Home options") {
+                                vm.openOptions()
+                                true
+                            }
+                        ),
+                        modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
+                    )
+                } else {
+                    HomeHeader(
+                        look = look,
+                        labels = labels,
+                        state = headerState,
+                        now = now,
+                        locale = locale,
+                        is24Hour = is24Hour,
+                        compact = compactHeight,
+                        showMark = true,
+                        onClick = vm::openAllApps,
+                        actions = listOf(
+                            CustomAccessibilityAction("Home options") {
+                                vm.openOptions()
+                                true
+                            }
+                        ),
+                        modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
+                    )
+                }
                 if (!compactHeight) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         Column(

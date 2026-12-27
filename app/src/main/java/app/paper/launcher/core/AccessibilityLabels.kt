@@ -5,4 +5,7 @@ object AccessibilityLabels {
         if (isWork) "$label, work profile" else label
 
     fun date(weekday: String, monthDay: String): String = "$weekday, $monthDay"
+
+    fun header(clockDescription: String?, dateDescription: String): String =
+        if (clockDescription.isNullOrBlank()) dateDescription else "$clockDescription, $dateDescription"
 }

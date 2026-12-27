@@ -31,4 +31,11 @@ class MainActivity : ComponentActivity() {
             viewModel.onActivityResumed()
         }
     }
+
+    override fun onPause() {
+        super.onPause()
+        if (::viewModel.isInitialized) {
+            viewModel.onActivityPaused()
+        }
+    }
 }

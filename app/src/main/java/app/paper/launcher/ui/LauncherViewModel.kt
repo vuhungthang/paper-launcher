@@ -29,6 +29,8 @@ import app.paper.launcher.core.AppLoadReducer
 import app.paper.launcher.core.AppLoadState
 import app.paper.launcher.core.AppRefreshPolicy
 import app.paper.launcher.core.AppSearch
+import app.paper.launcher.core.CalendarStyle
+import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DefaultFavorites
 import app.paper.launcher.core.DefaultLauncherFallbackTarget
 import app.paper.launcher.core.DefaultLauncherPolicy
@@ -77,6 +79,8 @@ sealed interface PickerRequest {
 
 private data class StartupInfo(
     val style: StyleSetting,
+    val clock: ClockStyle,
+    val calendar: CalendarStyle,
     val mainUserSerial: Long,
     val animatorScale: Float,
     val roleHeld: Boolean,
@@ -99,6 +103,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun preferences(): SharedPreferences = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var style by mutableStateOf(StyleSetting.DEFAULT)
+        private set
+    var clockStyle by mutableStateOf(ClockStyle.DEFAULT)
+        private set
+    var calendarStyle by mutableStateOf(CalendarStyle.DEFAULT)
+        private set
+    var activityResumed by mutableStateOf(false)
         private set
     var screen by mutableStateOf(LauncherScreen.HOME)
         private set
@@ -259,17 +269,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
 
         val startup = withContext(Dispatchers.IO) {
+            val prefs = preferences()
             val storedStyle = StyleSetting.fromStored(
-                runCatching { preferences().getString(KEY_STYLE, null) }.getOrNull()
+                runCatching { prefs.getString(KEY_STYLE, null) }.getOrNull()
+            )
+            val storedClock = ClockStyle.fromStored(
+                runCatching { prefs.getString(KEY_CLOCK, null) }.getOrNull()
+            )
+            val storedCalendar = CalendarStyle.fromStored(
+                runCatching { prefs.getString(KEY_CALENDAR, null) }.getOrNull()
             )
             val serial = repo.mainUserSerial()
             val scale = runCatching {
                 Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             }.getOrDefault(1f)
             val roleHeld = repo.isDefaultHome()
-            StartupInfo(storedStyle, serial, scale, roleHeld)
+            StartupInfo(storedStyle, storedClock, storedCalendar, serial, scale, roleHeld)
         }
         if (style != startup.style) style = startup.style
+        if (clockStyle != startup.clock) clockStyle = startup.clock
+        if (calendarStyle != startup.calendar) calendarStyle = startup.calendar
         if (mainUserSerial != startup.mainUserSerial) mainUserSerial = startup.mainUserSerial
         val motionReduced = Motion.effectiveDuration(startup.animatorScale) == 0
         if (reduceMotion != motionReduced) reduceMotion = motionReduced
@@ -367,6 +386,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onActivityResumed() {
+        if (!activityResumed) activityResumed = true
         dateRefreshTick++
         // A configuration change cancels any in-flight scrub gesture; never leave the
         // alphabet stuck visible after rotation.
@@ -375,6 +395,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshAppsOnResume()
         refreshMotionScale()
         reloadFavoritesIfNeeded()
+    }
+
+    fun onActivityPaused() {
+        if (activityResumed) activityResumed = false
     }
 
     private fun refreshRoleState() {
@@ -724,6 +748,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateClockStyle(newStyle: ClockStyle) {
+        if (clockStyle == newStyle) return
+        clockStyle = newStyle
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { preferences().edit().putString(KEY_CLOCK, newStyle.stored).commit() }
+        }
+    }
+
+    fun updateCalendarStyle(newStyle: CalendarStyle) {
+        if (calendarStyle == newStyle) return
+        calendarStyle = newStyle
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { preferences().edit().putString(KEY_CALENDAR, newStyle.stored).commit() }
+        }
+    }
+
     fun goHome() {
         if (screen != LauncherScreen.HOME) screen = LauncherScreen.HOME
         if (query.isNotEmpty()) {
@@ -1053,6 +1093,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private companion object {
         const val PREFS_NAME = "paper"
         const val KEY_STYLE = "style"
+        const val KEY_CLOCK = "clock"
+        const val KEY_CALENDAR = "calendar"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
     }
 }

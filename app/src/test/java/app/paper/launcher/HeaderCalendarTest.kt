@@ -1,0 +1,369 @@
+package app.paper.launcher
+
+import app.paper.launcher.core.CalendarGrid
+import app.paper.launcher.core.CalendarStyle
+import app.paper.launcher.core.ClockStyle
+import app.paper.launcher.core.DatePatternProvider
+import app.paper.launcher.core.HeaderChoice
+import app.paper.launcher.core.HeaderFormatting
+import app.paper.launcher.core.HeaderLayoutPolicy
+import app.paper.launcher.core.HeaderMetrics
+import app.paper.launcher.core.TimeScheduling
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class RecordingPatterns(
+    private val patterns: Map<String, String>,
+) : DatePatternProvider {
+    val calls = ArrayList<Pair<Locale, String>>()
+
+    override fun bestPattern(locale: Locale, skeleton: String): String {
+        calls.add(locale to skeleton)
+        return patterns[skeleton] ?: error("unexpected skeleton $skeleton")
+    }
+}
+
+class HeaderFormattingTest {
+    @Test
+    fun digitalUsesHmSkeletonFor24HourAndHmFor12HourWithoutAmPm() {
+        val patterns24 = RecordingPatterns(mapOf("Hm" to "HH:mm"))
+        val time24 = HeaderFormatting.digitalTime(
+            time = LocalTime.of(21, 40),
+            locale = Locale.US,
+            is24Hour = true,
+            patterns = patterns24,
+        )
+        assertEquals("21:40", time24)
+        assertEquals(listOf(Locale.US to "Hm"), patterns24.calls)
+
+        val patterns12 = RecordingPatterns(mapOf("hm" to "h:mm a"))
+        val time12 = HeaderFormatting.digitalTime(
+            time = LocalTime.of(9, 40),
+            locale = Locale.US,
+            is24Hour = false,
+            patterns = patterns12,
+        )
+        assertEquals("9:40", time12)
+        assertEquals(listOf(Locale.US to "hm"), patterns12.calls)
+        assertFalse(time12.contains("AM", ignoreCase = true))
+    }
+
+    @Test
+    fun withoutAmPmPreservesQuotedLiterals() {
+        assertEquals("h:mm", HeaderFormatting.withoutAmPm("h:mm a"))
+        assertEquals("h:mm", HeaderFormatting.withoutAmPm("a h:mm"))
+        assertEquals("hh:mm", HeaderFormatting.withoutAmPm("hh:mm"))
+        assertEquals("h'h a'", HeaderFormatting.withoutAmPm("h'h a' a"))
+        assertEquals("H.mm", HeaderFormatting.withoutAmPm("H.mm"))
+    }
+
+    @Test
+    fun shortDateUsesBestSkeletonAndLocaleOrderAndNames() {
+        val usPatterns = RecordingPatterns(mapOf("EEEMMMd" to "EEE, MMM d"))
+        val us = HeaderFormatting.shortDate(
+            date = LocalDate.of(2026, 12, 27),
+            locale = Locale.US,
+            patterns = usPatterns,
+        )
+        assertEquals("Sun, Dec 27", us)
+        assertEquals(listOf(Locale.US to "EEEMMMd"), usPatterns.calls)
+
+        val gb = Locale.forLanguageTag("en-GB")
+        val gbPatterns = RecordingPatterns(mapOf("EEEMMMd" to "EEE d MMM"))
+        assertEquals(
+            "Sun 27 Dec",
+            HeaderFormatting.shortDate(LocalDate.of(2026, 12, 27), gb, gbPatterns),
+        )
+
+        val fr = Locale.FRENCH
+        val frPatterns = RecordingPatterns(mapOf("EEEMMMd" to "EEE d MMM"))
+        assertEquals(
+            "dim. 27 déc.",
+            HeaderFormatting.shortDate(LocalDate.of(2026, 12, 27), fr, frPatterns),
+        )
+    }
+
+    @Test
+    fun wordsClockFallsBackToDigitalOutsideEnglish() {
+        val us = Locale.US
+        val gb = Locale.forLanguageTag("en-GB")
+        val vietnamese = Locale.forLanguageTag("vi-VN")
+        assertEquals(ClockStyle.WORDS, HeaderFormatting.effectiveClock(ClockStyle.WORDS, us))
+        assertEquals(ClockStyle.WORDS, HeaderFormatting.effectiveClock(ClockStyle.WORDS, gb))
+        assertEquals(ClockStyle.DIGITAL, HeaderFormatting.effectiveClock(ClockStyle.WORDS, vietnamese))
+        assertEquals(ClockStyle.ANALOG, HeaderFormatting.effectiveClock(ClockStyle.ANALOG, vietnamese))
+        assertEquals(ClockStyle.NONE, HeaderFormatting.effectiveClock(ClockStyle.NONE, vietnamese))
+        assertEquals(
+            "twenty to ten",
+            HeaderFormatting.spokenTime(
+                time = LocalTime.of(9, 40),
+                clock = ClockStyle.WORDS,
+                locale = us,
+                is24Hour = false,
+                patterns = RecordingPatterns(emptyMap()),
+            ),
+        )
+        assertNull(
+            HeaderFormatting.spokenTime(
+                time = LocalTime.of(9, 40),
+                clock = ClockStyle.NONE,
+                locale = us,
+                is24Hour = false,
+                patterns = RecordingPatterns(emptyMap()),
+            ),
+        )
+    }
+}
+
+class CalendarGridTest {
+    @Test
+    fun firstDayOfWeekAndWeekdayLabelsFollowLocale() {
+        assertEquals(DayOfWeek.SUNDAY, CalendarGrid.firstDayOfWeek(Locale.US))
+        assertEquals(DayOfWeek.MONDAY, CalendarGrid.firstDayOfWeek(Locale.forLanguageTag("en-GB")))
+
+        for (locale in listOf(Locale.US, Locale.forLanguageTag("en-GB"), Locale.FRENCH)) {
+            val first = CalendarGrid.firstDayOfWeek(locale)
+            val labels = CalendarGrid.weekdayLabels(locale)
+            assertEquals(7, labels.size)
+            for (index in 0..6) {
+                val day = DayOfWeek.of(((first.value - 1 + index) % 7) + 1)
+                assertEquals(day.getDisplayName(TextStyle.NARROW, locale), labels[index])
+            }
+        }
+    }
+
+    @Test
+    fun weekRowStartsOnLocaleFirstDayAndMarksToday() {
+        val date = LocalDate.of(2026, 12, 23) // Wednesday
+        val usWeek = CalendarGrid.week(date, Locale.US)
+        assertEquals(LocalDate.of(2026, 12, 20), usWeek.days.first().date)
+        assertEquals(DayOfWeek.SUNDAY, usWeek.days.first().date.dayOfWeek)
+        assertEquals(7, usWeek.days.size)
+        assertEquals(1, usWeek.days.count { it.isToday })
+        assertTrue(usWeek.days[3].isToday)
+        assertEquals(LocalDate.of(2026, 12, 23), usWeek.days[3].date)
+
+        val gbWeek = CalendarGrid.week(date, Locale.forLanguageTag("en-GB"))
+        assertEquals(LocalDate.of(2026, 12, 21), gbWeek.days.first().date)
+        assertEquals(DayOfWeek.MONDAY, gbWeek.days.first().date.dayOfWeek)
+        assertTrue(gbWeek.days[2].isToday)
+    }
+
+    @Test
+    fun monthGridSpansSixWeeksForAugust2026AndMarksToday() {
+        val yearMonth = YearMonth.of(2026, 8)
+        val today = LocalDate.of(2026, 8, 15)
+        val grid = CalendarGrid.month(yearMonth, today, Locale.US)
+        assertEquals(6, grid.weeks.size)
+        assertTrue(grid.weeks.all { it.size == 7 })
+        assertEquals(31, grid.weeks.sumOf { row -> row.count { it.day != null } })
+        assertEquals(6, grid.weeks.first().count { it.day == null })
+        assertEquals(1, grid.weeks.first()[6].day)
+        assertEquals(2, grid.todayRow)
+        assertEquals(6, grid.todayColumn)
+        assertTrue(grid.weeks[2][6].isToday)
+        assertEquals("August", grid.monthName)
+    }
+
+    @Test
+    fun leapFebruaryHas29DaysAndNoDay30() {
+        val yearMonth = YearMonth.of(2024, 2)
+        val grid = CalendarGrid.month(yearMonth, LocalDate.of(2024, 2, 29), Locale.US)
+        val days = grid.weeks.flatten().mapNotNull { it.day }
+        assertEquals(29, days.size)
+        assertTrue(days.contains(29))
+        assertFalse(days.contains(30))
+        assertEquals(5, grid.weeks.size)
+        assertEquals(29, grid.weeks[grid.todayRow!!][grid.todayColumn!!].day)
+        assertTrue(grid.weeks[grid.todayRow][grid.todayColumn].isToday)
+    }
+
+    @Test
+    fun monthNameFollowsLocale() {
+        assertEquals("December", CalendarGrid.month(YearMonth.of(2026, 12), null, Locale.US).monthName)
+        assertEquals("décembre", CalendarGrid.month(YearMonth.of(2026, 12), null, Locale.FRENCH).monthName)
+        assertEquals(
+            "tháng 12",
+            CalendarGrid.month(YearMonth.of(2026, 12), null, Locale.forLanguageTag("vi-VN")).monthName,
+        )
+    }
+}
+
+class HeaderLayoutPolicyTest {
+    private fun c(clock: ClockStyle, calendar: CalendarStyle) = HeaderChoice(clock, calendar)
+
+    @Test
+    fun fallbackOrderIsMonthWeekShortThenAnalogWordsDigital() {
+        assertEquals(
+            listOf(
+                c(ClockStyle.ANALOG, CalendarStyle.MONTH),
+                c(ClockStyle.ANALOG, CalendarStyle.WEEK),
+                c(ClockStyle.ANALOG, CalendarStyle.SHORT),
+                c(ClockStyle.DIGITAL, CalendarStyle.SHORT),
+            ),
+            HeaderLayoutPolicy.fallbackCandidates(ClockStyle.ANALOG, CalendarStyle.MONTH),
+        )
+        assertEquals(
+            listOf(
+                c(ClockStyle.WORDS, CalendarStyle.WEEK),
+                c(ClockStyle.WORDS, CalendarStyle.SHORT),
+                c(ClockStyle.DIGITAL, CalendarStyle.SHORT),
+            ),
+            HeaderLayoutPolicy.fallbackCandidates(ClockStyle.WORDS, CalendarStyle.WEEK),
+        )
+        assertEquals(
+            listOf(
+                c(ClockStyle.DIGITAL, CalendarStyle.MONTH),
+                c(ClockStyle.DIGITAL, CalendarStyle.WEEK),
+                c(ClockStyle.DIGITAL, CalendarStyle.SHORT),
+            ),
+            HeaderLayoutPolicy.fallbackCandidates(ClockStyle.DIGITAL, CalendarStyle.MONTH),
+        )
+        assertEquals(
+            listOf(
+                c(ClockStyle.ANALOG, CalendarStyle.FULL),
+                c(ClockStyle.DIGITAL, CalendarStyle.FULL),
+            ),
+            HeaderLayoutPolicy.fallbackCandidates(ClockStyle.ANALOG, CalendarStyle.FULL),
+        )
+        assertEquals(
+            listOf(
+                c(ClockStyle.NONE, CalendarStyle.MONTH),
+                c(ClockStyle.NONE, CalendarStyle.WEEK),
+                c(ClockStyle.NONE, CalendarStyle.SHORT),
+            ),
+            HeaderLayoutPolicy.fallbackCandidates(ClockStyle.NONE, CalendarStyle.MONTH),
+        )
+        assertEquals(
+            listOf(c(ClockStyle.NONE, CalendarStyle.FULL)),
+            HeaderLayoutPolicy.fallbackCandidates(ClockStyle.NONE, CalendarStyle.FULL),
+        )
+    }
+
+    @Test
+    fun selectionPicksFirstFittingCandidateThenSmallest() {
+        val candidates = HeaderLayoutPolicy.fallbackCandidates(
+            ClockStyle.ANALOG,
+            CalendarStyle.MONTH,
+        )
+        val heights = mapOf(
+            candidates[0] to 300f,
+            candidates[1] to 220f,
+            candidates[2] to 160f,
+            candidates[3] to 130f,
+        )
+        assertEquals(
+            candidates[0],
+            HeaderLayoutPolicy.selectHeader(candidates, heights, availableHeightDp = 700f, favoritesHeightDp = 350f),
+        )
+        assertEquals(
+            candidates[1],
+            HeaderLayoutPolicy.selectHeader(candidates, heights, availableHeightDp = 600f, favoritesHeightDp = 350f),
+        )
+        assertEquals(
+            candidates[2],
+            HeaderLayoutPolicy.selectHeader(candidates, heights, availableHeightDp = 540f, favoritesHeightDp = 350f),
+        )
+        assertEquals(
+            candidates[3],
+            HeaderLayoutPolicy.selectHeader(candidates, heights, availableHeightDp = 480f, favoritesHeightDp = 350f),
+        )
+        // Even the smallest does not fit: keep the smallest and let compact scrolling work.
+        assertEquals(
+            candidates[3],
+            HeaderLayoutPolicy.selectHeader(candidates, heights, availableHeightDp = 300f, favoritesHeightDp = 350f),
+        )
+    }
+
+    @Test
+    fun measuredHeightsCombineWithExistingSpacingConstants() {
+        assertEquals(
+            HeaderMetrics.CLOCK_CALENDAR_GAP_DP + 40f + 80f +
+                HeaderMetrics.MARK_TOP_GAP_DP + HeaderMetrics.MARK_HEIGHT_DP,
+            HeaderLayoutPolicy.contentHeightDp(
+                clock = ClockStyle.DIGITAL,
+                calendar = CalendarStyle.FULL,
+                clockHeightDp = 40f,
+                calendarHeightDp = 80f,
+                showMark = true,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            80f,
+            HeaderLayoutPolicy.contentHeightDp(
+                clock = ClockStyle.NONE,
+                calendar = CalendarStyle.FULL,
+                clockHeightDp = 0f,
+                calendarHeightDp = 80f,
+                showMark = false,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            HeaderMetrics.ANALOG_SIZE_DP,
+            HeaderLayoutPolicy.clockHeightDp(ClockStyle.ANALOG, digitalHeightDp = 30f, wordsHeightDp = 25f),
+            0.001f,
+        )
+        assertEquals(
+            20f + HeaderMetrics.MONTH_TITLE_GAP_DP +
+                12f + HeaderMetrics.MONTH_WEEKDAY_GAP_DP +
+                5 * 16f + 4 * HeaderMetrics.MONTH_ROW_GAP_DP,
+            HeaderLayoutPolicy.calendarHeightDp(
+                calendar = CalendarStyle.MONTH,
+                fullDateHeightDp = 80f,
+                shortDateHeightDp = 30f,
+                weekLabelHeightDp = 12f,
+                weekDayHeightDp = 16f,
+                monthTitleHeightDp = 20f,
+                monthWeekdayHeightDp = 12f,
+                monthDayHeightDp = 16f,
+                monthWeekCount = 5,
+            ),
+            0.001f,
+        )
+    }
+
+    @Test
+    fun minuteSchedulingIsActiveOnlyWhenHomeShowsAClock() {
+        assertTrue(TimeScheduling.minuteTickActive(true, true, ClockStyle.DIGITAL))
+        assertTrue(TimeScheduling.minuteTickActive(true, true, ClockStyle.WORDS))
+        assertTrue(TimeScheduling.minuteTickActive(true, true, ClockStyle.ANALOG))
+        assertFalse(TimeScheduling.minuteTickActive(true, true, ClockStyle.NONE))
+        assertFalse(TimeScheduling.minuteTickActive(false, true, ClockStyle.DIGITAL))
+        assertFalse(TimeScheduling.minuteTickActive(true, false, ClockStyle.DIGITAL))
+        assertFalse(TimeScheduling.minuteTickActive(false, false, ClockStyle.ANALOG))
+    }
+
+    @Test
+    fun nextMinuteDelayLandsOnTheMinuteBoundary() {
+        val zone = ZoneId.of("UTC")
+        fun at(hour: Int, minute: Int, second: Int, nano: Int = 0) =
+            ZonedDateTime.of(2026, 12, 27, hour, minute, second, nano, zone)
+
+        assertEquals(60_000L, TimeScheduling.millisUntilNextMinute(at(12, 34, 0)))
+        assertEquals(45_000L, TimeScheduling.millisUntilNextMinute(at(12, 34, 15)))
+        assertEquals(44_500L, TimeScheduling.millisUntilNextMinute(at(12, 34, 15, 500_000_000)))
+        assertEquals(500L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 500_000_000)))
+        assertEquals(1L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 999_000_000)))
+        assertEquals(1L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 999_500_000)))
+        val boundary = at(12, 35, 0)
+        assertEquals(
+            boundary,
+            at(12, 34, 15).plusNanos(TimeScheduling.millisUntilNextMinute(at(12, 34, 15)) * 1_000_000L)
+                .let { it.withSecond(0).withNano(0) },
+        )
+    }
+}

@@ -1,0 +1,131 @@
+package app.paper.launcher.core
+
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
+
+object HeaderMetrics {
+    const val CLOCK_CALENDAR_GAP_DP = 8f
+    const val MARK_TOP_GAP_DP = 19.8f
+    const val MARK_HEIGHT_DP = 16.8f
+    const val ANALOG_SIZE_DP = 52f
+    const val WEEK_ROW_GAP_DP = 2f
+    const val MONTH_TITLE_GAP_DP = 4f
+    const val MONTH_WEEKDAY_GAP_DP = 4f
+    const val MONTH_ROW_GAP_DP = 2f
+    const val FAVORITES_EPSILON_DP = 0.001f
+}
+
+object HeaderLayoutPolicy {
+    /**
+     * Fallback order: Month -> Week -> Short date for the calendar, then Analog/Words
+     * -> Digital for the clock. Full date and Short date remain as the final calendar
+     * choices; None and Digital remain as the final clock choices.
+     */
+    fun fallbackCandidates(clock: ClockStyle, calendar: CalendarStyle): List<HeaderChoice> {
+        val result = ArrayList<HeaderChoice>()
+        var reducedCalendar = calendar
+        result.add(HeaderChoice(clock, reducedCalendar))
+        if (reducedCalendar == CalendarStyle.MONTH) {
+            reducedCalendar = CalendarStyle.WEEK
+            result.add(HeaderChoice(clock, reducedCalendar))
+        }
+        if (reducedCalendar == CalendarStyle.WEEK) {
+            reducedCalendar = CalendarStyle.SHORT
+            result.add(HeaderChoice(clock, reducedCalendar))
+        }
+        if (clock == ClockStyle.ANALOG || clock == ClockStyle.WORDS) {
+            result.add(HeaderChoice(ClockStyle.DIGITAL, reducedCalendar))
+        }
+        return result
+    }
+
+    fun clockHeightDp(clock: ClockStyle, digitalHeightDp: Float, wordsHeightDp: Float): Float =
+        when (clock) {
+            ClockStyle.NONE -> 0f
+            ClockStyle.DIGITAL -> digitalHeightDp
+            ClockStyle.WORDS -> wordsHeightDp
+            ClockStyle.ANALOG -> HeaderMetrics.ANALOG_SIZE_DP
+        }
+
+    fun calendarHeightDp(
+        calendar: CalendarStyle,
+        fullDateHeightDp: Float,
+        shortDateHeightDp: Float,
+        weekLabelHeightDp: Float,
+        weekDayHeightDp: Float,
+        monthTitleHeightDp: Float,
+        monthWeekdayHeightDp: Float,
+        monthDayHeightDp: Float,
+        monthWeekCount: Int,
+    ): Float = when (calendar) {
+        CalendarStyle.FULL -> fullDateHeightDp
+        CalendarStyle.SHORT -> shortDateHeightDp
+        CalendarStyle.WEEK -> weekLabelHeightDp +
+            HeaderMetrics.WEEK_ROW_GAP_DP +
+            weekDayHeightDp
+        CalendarStyle.MONTH -> monthTitleHeightDp +
+            HeaderMetrics.MONTH_TITLE_GAP_DP +
+            monthWeekdayHeightDp +
+            HeaderMetrics.MONTH_WEEKDAY_GAP_DP +
+            monthWeekCount * monthDayHeightDp +
+            (monthWeekCount - 1).coerceAtLeast(0) * HeaderMetrics.MONTH_ROW_GAP_DP
+    }
+
+    fun contentHeightDp(
+        clock: ClockStyle,
+        calendar: CalendarStyle,
+        clockHeightDp: Float,
+        calendarHeightDp: Float,
+        showMark: Boolean,
+    ): Float {
+        var height = calendarHeightDp
+        if (clock != ClockStyle.NONE) {
+            height += HeaderMetrics.CLOCK_CALENDAR_GAP_DP + clockHeightDp
+        }
+        if (showMark) {
+            height += HeaderMetrics.MARK_TOP_GAP_DP + HeaderMetrics.MARK_HEIGHT_DP
+        }
+        return height
+    }
+
+    fun selectHeader(
+        candidates: List<HeaderChoice>,
+        headerHeightsDp: Map<HeaderChoice, Float>,
+        availableHeightDp: Float,
+        favoritesHeightDp: Float,
+    ): HeaderChoice {
+        if (candidates.isEmpty()) return HeaderChoice(ClockStyle.NONE, CalendarStyle.FULL)
+        for (candidate in candidates) {
+            val height = headerHeightsDp[candidate] ?: continue
+            if (height + favoritesHeightDp <= availableHeightDp + HeaderMetrics.FAVORITES_EPSILON_DP) {
+                return candidate
+            }
+        }
+        return candidates.last()
+    }
+}
+
+object TimeScheduling {
+    fun minuteTickActive(
+        activityResumed: Boolean,
+        homeVisible: Boolean,
+        clock: ClockStyle,
+    ): Boolean = activityResumed && homeVisible && clock != ClockStyle.NONE
+
+    /**
+     * Milliseconds to the next wall-clock minute boundary, rounded up so the tick lands
+     * on the new minute rather than a fraction before it.
+     */
+    fun millisUntilNextMinute(now: ZonedDateTime): Long {
+        val nextMinute = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
+        val remaining = Duration.between(now, nextMinute)
+        val millis = remaining.toMillis()
+        val roundedUp = if (remaining.nano > 0 && millis * 1_000_000L < remaining.toNanos()) {
+            millis + 1L
+        } else {
+            millis
+        }
+        return roundedUp.coerceAtLeast(1L)
+    }
+}
