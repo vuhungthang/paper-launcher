@@ -48,13 +48,18 @@ fun HomeScreen(
     val insets = rememberInsets()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
-        val topPad = if (compactHeight) insets.top + 16.dp else maxOf(128.2.dp, insets.top + 48.dp)
+        val topPad = if (compactHeight) insets.top + 8.dp else maxOf(128.2.dp, insets.top + 48.dp)
         val startPad = HomeMetrics.LEFT_MARGIN_DP.dp + insets.start
         val endPad = 60.dp + insets.end
         val edgeZonePx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
         val swipeThresholdPx = with(density) { 46.dp.toPx() }
         val favoritesScroll = rememberScrollState()
         val favoritesScrollEnabled = HomeGestures.favoritesScrollEnabled(favoritesScroll.maxValue)
+        val favoritesPadding = HomeGestures.favoritesPadding(
+            scrollEnabled = favoritesScrollEnabled,
+            bottomInsetDp = insets.bottom.value,
+            bottomGapDp = HomeMetrics.BOTTOM_GAP_DP,
+        )
 
         Box(
             modifier = Modifier
@@ -142,7 +147,7 @@ fun HomeScreen(
                 DateHeader(
                     look = look,
                     labels = labels,
-                    compact = false,
+                    compact = compactHeight,
                     showMark = true,
                     onClick = vm::openAllApps,
                     actions = listOf(
@@ -157,12 +162,16 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .padding(
+                                top = favoritesPadding.outerTopDp.dp,
+                                bottom = favoritesPadding.outerBottomDp.dp,
+                            )
                             .verticalScroll(favoritesScroll, enabled = favoritesScrollEnabled)
                             .padding(
                                 start = startPad,
                                 end = endPad,
                                 top = 12.dp,
-                                bottom = insets.bottom + HomeMetrics.BOTTOM_GAP_DP.dp,
+                                bottom = favoritesPadding.innerBottomDp.dp,
                             ),
                         verticalArrangement = Arrangement.Bottom,
                     ) {

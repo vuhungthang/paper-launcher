@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +54,7 @@ fun AllAppsScreen(
     modifier: Modifier = Modifier,
 ) {
     val insets = rememberInsets()
+    val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
         val topPad = if (compactHeight) insets.top + 16.dp else maxOf(100.7.dp, insets.top + 48.dp)
@@ -162,7 +164,12 @@ fun AllAppsScreen(
                 val target = if (letter != null) AppAlphabet.targetSectionIndex(letter, sections) else 0
                 if (target != null && target in sections.indices) {
                     val headerIndex = sections.take(target).sumOf { 1 + it.apps.size }
-                    listState.scrollToItem(headerIndex, 0)
+                    if (headerIndex > 0) {
+                        val peekOffset = with(density) { (54.9.dp - 38.dp).toPx() }.toInt()
+                        listState.scrollToItem(headerIndex - 1, peekOffset)
+                    } else {
+                        listState.scrollToItem(0, 0)
+                    }
                 }
             }
             vm.consumeScrollRequest(request.nonce)

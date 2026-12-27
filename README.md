@@ -90,11 +90,12 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
 | Mono black | `#000000` | `#FFFFFF` | — |
 
 - All sizes use the design conversion `design CSS px × 412/540 = dp`: left margin 36.6 dp;
-  date 35.1 dp (home) / 29.0 dp (all-apps), line-height 1.14 applied as an untrimmed fixed
-  line box (so the 105 px home line pitch and the mark below it match the design PNG),
-  tracking −0.01 em; date top 128.2 dp (home) / 100.7 dp (all-apps); handwritten mark
-  42.7 × 16.8 dp, 19.8 dp under the date. Design values are encoded as sp at font scale 1
-  (they scale with the system font size per accessibility).
+  date 35.1 dp home (29.0 dp in compact heights under 600 dp, matching all-apps' compact
+  date), line-height 1.14 applied as an untrimmed fixed line box (so the 105 px home line
+  pitch and the mark below it match the design PNG), tracking −0.01 em; date top 128.2 dp
+  (home) / 100.7 dp (all-apps); handwritten mark 42.7 × 16.8 dp, 19.8 dp under the date.
+  Design values are encoded as sp at font scale 1 (they scale with the system font size
+  per accessibility).
 - Lighter weights in dark looks: date 450 light / 400 dark; app names 500 Paper-light and
   Mono-white, 450 Paper-dark, 400 Mono-black; tracking −0.01 em on light looks and
   +0.002 em on dark / B/W-black looks.
@@ -104,12 +105,19 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   covered by `HomeMetricsTest`); the edge-to-edge root counts the bottom inset exactly once.
   The favorites column only enables vertical scrolling when its content actually overflows
   (e.g. 200% font or 320 dp width); otherwise vertical swipes anywhere on the home
-  background reach the swipe-up detector and open all apps.
+  background reach the swipe-up detector and open all apps. When overflowing, the bottom
+  system inset is reserved outside the scroll viewport (clear of the gesture bar) and an
+  8 dp outer gap clips scrolled rows below the handwritten mark; when everything fits, that
+  inner bottom inset stays inside the viewport and the normal layout does not move. Compact
+  heights use the smaller date and tighter top space so the favorite block ends with a
+  clear gap above the gesture bar without overlapping the date.
 - All-apps: compact date, quiet inline search, list rows 54.9 dp minimum / Inter 21.4 dp,
   list starts ~289.8 dp from the top on the reference screen; the top/bottom list fades are
   an offscreen `DstIn` alpha mask on the list content only, so the paper grain runs
-  through unbroken (no solid band); selecting a section places its header at the list top
-  with no stray previous-row descender sliver. Alphabet strip 44.2 dp wide, top 90 dp,
+  through unbroken (no solid band) and content fades smoothly behind the gesture bar while
+  the end-of-list bottom padding keeps the last row fully above it; selecting a section
+  leaves the previous row peeking 38 dp below the fade as a legible faded neighbour (as in
+  p7). Alphabet strip 44.2 dp wide, top 90 dp,
   height 735.6 dp on the reference screen, letters 11.4 dp (computed size/centers shrink to
   fit every supported height, including landscape and 320 × 457 dp), selected letter
   16 dp/16.8 dp bold with a faint right-edge thumb disc: accent in Paper, ink + larger +
@@ -197,12 +205,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    center and shrinks base/selected sizes and spacing to the measured height, so all
    letters (including `#`) stay visible in landscape and short 320 × 457 dp screens; the
    same centers drive touch mapping. The all-apps list is one continuous sorted grouped
-   list; selecting a letter scrolls its header to the list top (no leftover previous-row
-   sliver), and the top/bottom fades mask only list content with `DstIn` so the grain
-   remains unbroken; a letter with no apps goes to the nearest following section (or the
-   last earlier section if there is none after), never a blank screen; the zero-app case
-   shows "No apps found". Releasing leaves the all-apps list open and fades the alphabet
-   out. Sorting/grouping uses `displayLabel` (cleaned label, blank →
+   list; selecting a letter leaves the previous row peeking 38 dp under the top fade as a
+   legible faded neighbour (about 38/54.9 dp visible, as in p7), and the top/bottom fades
+   mask only list content with `DstIn` so the grain remains unbroken and content fades
+   smoothly behind the gesture bar, with the last row resting fully above the bar at the
+   end; a letter with no apps goes to the nearest following section (or the last earlier
+   section if there is none after), never a blank screen; the zero-app case shows "No apps
+   found". Releasing leaves the all-apps list open and fades the alphabet out. Sorting/grouping uses `displayLabel` (cleaned label, blank →
    package name): case folded, diacritics stripped, combining and precomposed forms equal,
    Vietnamese Đ/đ → d (plus Ø→o, Ł→l, ß→ss, Æ→ae, Œ→oe); accented Latin sorts under its
    base letter; digits, symbols, emoji and non-Latin names go to a `#` group placed first
@@ -525,12 +534,12 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 113 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 114 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (113 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (114 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -581,9 +590,10 @@ variant, JUnit 4):
   later load works, read-failure outcome retry, save exception then later save works, clamp
   at 12 and keep hidden entries, drops negative user ids, edit sequence persists across
   instances.
-- `HomeGesturesTest` (3): favorites scroll enabled only for known positive overflow, edge
+- `HomeGesturesTest` (4): favorites scroll enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
-  cancellation beyond touch slop in any direction.
+  cancellation beyond touch slop in any direction, normal-layout padding unchanged and
+  overflow padding reserving the bottom inset outside the scroll viewport plus top gap.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
 - `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents
@@ -600,13 +610,16 @@ the Pixel 7 in the later device step:
 
 - Real rendering of the four looks against the design PNGs: date line pitch/mark top,
   label widths, calibrated grain mean/std/median, aligned grain on overlays with no seam,
-  all-apps `DstIn` fades, and absence of any selected-letter peek sliver.
+  all-apps `DstIn` fades and 38 dp faded-neighbour peek, plus smooth fade behind the
+  gesture bar with the last all-apps row above it.
 - Gesture navigation behaviour with the full-strip exclusion rectangle (the documented
   home-activity exemption from the 200 dp cap and the fallback bottom-200 dp clamp),
   vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
 - Alphabet strip fit and touch centers in landscape and short 320×457 dp screens, options
   panel favorite-action wrapping at 200% font, and long-press cancellation on a slow
   horizontal swipe versus still press/swipe-up/tap/edge scrub.
+- Home compact-height spacing, gesture-bar clearance (including 200% font overflow), and
+  the clear gap below the handwritten mark when favorites are scrolled.
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions, 200% font
   scaling, rotation, small-screen and landscape/multi-window layouts, cutout insets.
 - Live package install/remove/update/disable/suspend broadcasts, paused work profile,

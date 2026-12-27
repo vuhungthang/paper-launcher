@@ -1,6 +1,7 @@
 package app.paper.launcher
 
 import app.paper.launcher.core.HomeGestures
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,5 +31,26 @@ class HomeGesturesTest {
         assertTrue(HomeGestures.movedBeyondSlop(300f, 800f, 400f, 800f, 48f))
         assertTrue(HomeGestures.movedBeyondSlop(300f, 800f, 300f, 730f, 48f))
         assertFalse(HomeGestures.movedBeyondSlop(300f, 800f, 300f, 800f, 48f))
+    }
+
+    @Test
+    fun favoritesPaddingKeepsNormalLayoutAndReservesInsetWhenOverflowing() {
+        val fitting = HomeGestures.favoritesPadding(
+            scrollEnabled = false,
+            bottomInsetDp = 24f,
+            bottomGapDp = 28f,
+        )
+        assertEquals(0f, fitting.outerTopDp)
+        assertEquals(0f, fitting.outerBottomDp)
+        assertEquals(52f, fitting.innerBottomDp)
+
+        val overflow = HomeGestures.favoritesPadding(
+            scrollEnabled = true,
+            bottomInsetDp = 24f,
+            bottomGapDp = 28f,
+        )
+        assertEquals(HomeGestures.OVERFLOW_TOP_GAP_DP, overflow.outerTopDp)
+        assertEquals(24f, overflow.outerBottomDp)
+        assertEquals(28f, overflow.innerBottomDp)
     }
 }

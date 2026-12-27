@@ -1,8 +1,34 @@
 package app.paper.launcher.core
 
+data class HomeFavoritesPadding(
+    val outerTopDp: Float,
+    val outerBottomDp: Float,
+    val innerBottomDp: Float,
+)
+
 object HomeGestures {
+    const val OVERFLOW_TOP_GAP_DP = 8f
+
     fun favoritesScrollEnabled(maxScrollPx: Int): Boolean =
         maxScrollPx in 1 until Int.MAX_VALUE
+
+    fun favoritesPadding(
+        scrollEnabled: Boolean,
+        bottomInsetDp: Float,
+        bottomGapDp: Float,
+    ): HomeFavoritesPadding = if (scrollEnabled) {
+        HomeFavoritesPadding(
+            outerTopDp = OVERFLOW_TOP_GAP_DP,
+            outerBottomDp = bottomInsetDp,
+            innerBottomDp = bottomGapDp,
+        )
+    } else {
+        HomeFavoritesPadding(
+            outerTopDp = 0f,
+            outerBottomDp = 0f,
+            innerBottomDp = bottomInsetDp + bottomGapDp,
+        )
+    }
 
     fun isInEdgeZone(x: Float, width: Int, edgeZonePx: Float): Boolean =
         width > 0 && edgeZonePx > 0f && x >= width - edgeZonePx
