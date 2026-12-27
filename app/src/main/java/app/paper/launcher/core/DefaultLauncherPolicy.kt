@@ -12,11 +12,50 @@ enum class DefaultLauncherFallbackTarget {
     MESSAGE,
 }
 
+enum class DefaultLauncherState {
+    UNKNOWN,
+    DEFAULT,
+    NOT_DEFAULT,
+}
+
+class OrderedQueryGate {
+    private var issued: Long = 0L
+    private var applied: Long = 0L
+
+    fun issue(): Long {
+        issued++
+        return issued
+    }
+
+    fun accept(ticket: Long): Boolean {
+        if (ticket != issued || ticket <= applied) return false
+        applied = ticket
+        return true
+    }
+}
+
 object DefaultLauncherPolicy {
     const val RESULT_OK = -1
     const val MESSAGE = "Couldn't open settings"
 
+    fun applyQueryResult(
+        previous: DefaultLauncherState,
+        queryResult: DefaultLauncherState,
+    ): DefaultLauncherState = if (queryResult == DefaultLauncherState.UNKNOWN) {
+        previous
+    } else {
+        queryResult
+    }
+
+    fun showSetDefaultRow(state: DefaultLauncherState): Boolean =
+        state == DefaultLauncherState.NOT_DEFAULT
+
     fun showSetDefaultRow(isDefaultHome: Boolean): Boolean = !isDefaultHome
+
+    fun showChooseInHomeSettingsRow(
+        state: DefaultLauncherState,
+        chooseHint: Boolean,
+    ): Boolean = state == DefaultLauncherState.NOT_DEFAULT && chooseHint
 
     fun showChooseInHomeSettingsRow(isDefaultHome: Boolean, chooseHint: Boolean): Boolean =
         !isDefaultHome && chooseHint

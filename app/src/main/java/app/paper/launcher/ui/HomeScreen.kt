@@ -37,11 +37,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.DateLabels
@@ -71,12 +73,15 @@ fun HomeScreen(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val insets = rememberInsets()
+    val layoutDirection = LocalLayoutDirection.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
         val topPad = if (compactHeight) insets.top + 3.dp else maxOf(128.2.dp, insets.top + 48.dp)
         val startPad = HomeMetrics.LEFT_MARGIN_DP.dp + insets.start
         val endPad = 60.dp + insets.end
         val edgeZonePx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
+        val endInsetPx = with(density) { insets.end.toPx() }
+        val rtl = layoutDirection == LayoutDirection.Rtl
         val swipeThresholdPx = with(density) { 46.dp.toPx() }
         val favoritesScroll = rememberScrollState()
         val favoritesScrollEnabled = HomeGestures.favoritesScrollEnabled(favoritesScroll.maxValue)
@@ -137,10 +142,17 @@ fun HomeScreen(
                         },
                     )
                 }
-                .pointerInput(vm, haptics, dispatchHeaderAction, edgeZonePx, swipeThresholdPx) {
+                .pointerInput(vm, haptics, dispatchHeaderAction, edgeZonePx, endInsetPx, rtl, swipeThresholdPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (HomeGestures.isInEdgeZone(down.position.x, size.width, edgeZonePx)) {
+                        if (HomeGestures.isInEdgeZone(
+                                x = down.position.x,
+                                width = size.width,
+                                edgeZonePx = edgeZonePx,
+                                endInsetPx = endInsetPx,
+                                rtl = rtl,
+                            )
+                        ) {
                             return@awaitEachGesture
                         }
                         val touchSlop = viewConfiguration.touchSlop

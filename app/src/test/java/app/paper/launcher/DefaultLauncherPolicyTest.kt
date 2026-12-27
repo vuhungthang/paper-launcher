@@ -2,6 +2,8 @@ package app.paper.launcher
 
 import app.paper.launcher.core.DefaultLauncherFallbackTarget
 import app.paper.launcher.core.DefaultLauncherPolicy
+import app.paper.launcher.core.DefaultLauncherState
+import app.paper.launcher.core.OrderedQueryGate
 import app.paper.launcher.core.RoleRequestOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,9 +12,62 @@ import org.junit.Test
 
 class DefaultLauncherPolicyTest {
     @Test
-    fun topSetDefaultRowShowsOnlyWhenNotDefault() {
+    fun topSetDefaultRowShowsOnlyWhenConfirmedNotDefault() {
+        assertFalse(DefaultLauncherPolicy.showSetDefaultRow(DefaultLauncherState.UNKNOWN))
+        assertFalse(DefaultLauncherPolicy.showSetDefaultRow(DefaultLauncherState.DEFAULT))
+        assertTrue(DefaultLauncherPolicy.showSetDefaultRow(DefaultLauncherState.NOT_DEFAULT))
+        // Legacy boolean convenience remains consistent for confirmed states.
         assertTrue(DefaultLauncherPolicy.showSetDefaultRow(isDefaultHome = false))
         assertFalse(DefaultLauncherPolicy.showSetDefaultRow(isDefaultHome = true))
+    }
+
+    @Test
+    fun failedQueryKeepsLastConfirmedDefaultLauncherValue() {
+        assertEquals(
+            DefaultLauncherState.DEFAULT,
+            DefaultLauncherPolicy.applyQueryResult(
+                previous = DefaultLauncherState.DEFAULT,
+                queryResult = DefaultLauncherState.UNKNOWN,
+            ),
+        )
+        assertEquals(
+            DefaultLauncherState.NOT_DEFAULT,
+            DefaultLauncherPolicy.applyQueryResult(
+                previous = DefaultLauncherState.NOT_DEFAULT,
+                queryResult = DefaultLauncherState.UNKNOWN,
+            ),
+        )
+        assertEquals(
+            DefaultLauncherState.UNKNOWN,
+            DefaultLauncherPolicy.applyQueryResult(
+                previous = DefaultLauncherState.UNKNOWN,
+                queryResult = DefaultLauncherState.UNKNOWN,
+            ),
+        )
+        assertEquals(
+            DefaultLauncherState.NOT_DEFAULT,
+            DefaultLauncherPolicy.applyQueryResult(
+                previous = DefaultLauncherState.UNKNOWN,
+                queryResult = DefaultLauncherState.NOT_DEFAULT,
+            ),
+        )
+    }
+
+    @Test
+    fun olderLauncherQueryCannotReplaceANewerAnswer() {
+        val gate = OrderedQueryGate()
+        val first = gate.issue()
+        val second = gate.issue()
+        // Latest response wins; a late older response is rejected.
+        assertTrue(gate.accept(second))
+        assertFalse(gate.accept(first))
+        assertFalse(gate.accept(second))
+        // A newer query issued during the old request invalidates the old answer.
+        val third = gate.issue()
+        assertFalse(gate.accept(second))
+        val fourth = gate.issue()
+        assertFalse(gate.accept(third))
+        assertTrue(gate.accept(fourth))
     }
 
     @Test
@@ -65,20 +120,32 @@ class DefaultLauncherPolicyTest {
         assertFalse(DefaultLauncherPolicy.chooseHintAfterRoleObserved(current = true, roleHeld = true))
         assertTrue(
             DefaultLauncherPolicy.showChooseInHomeSettingsRow(
-                isDefaultHome = false,
+                state = DefaultLauncherState.NOT_DEFAULT,
                 chooseHint = true,
             ),
         )
         assertFalse(
             DefaultLauncherPolicy.showChooseInHomeSettingsRow(
-                isDefaultHome = true,
+                state = DefaultLauncherState.DEFAULT,
                 chooseHint = true,
             ),
         )
         assertFalse(
             DefaultLauncherPolicy.showChooseInHomeSettingsRow(
-                isDefaultHome = false,
+                state = DefaultLauncherState.UNKNOWN,
+                chooseHint = true,
+            ),
+        )
+        assertFalse(
+            DefaultLauncherPolicy.showChooseInHomeSettingsRow(
+                state = DefaultLauncherState.NOT_DEFAULT,
                 chooseHint = false,
+            ),
+        )
+        assertTrue(
+            DefaultLauncherPolicy.showChooseInHomeSettingsRow(
+                isDefaultHome = false,
+                chooseHint = true,
             ),
         )
     }

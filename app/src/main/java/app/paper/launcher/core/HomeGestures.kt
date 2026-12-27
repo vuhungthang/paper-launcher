@@ -38,8 +38,19 @@ object HomeGestures {
         )
     }
 
-    fun isInEdgeZone(x: Float, width: Int, edgeZonePx: Float): Boolean =
-        width > 0 && edgeZonePx > 0f && x >= width - edgeZonePx
+    fun isInEdgeZone(
+        x: Float,
+        width: Int,
+        edgeZonePx: Float,
+        endInsetPx: Float = 0f,
+        rtl: Boolean = false,
+    ): Boolean = EdgeStripGeometry.edgeZoneContains(
+        x = x,
+        viewWidth = width,
+        edgeZonePx = edgeZonePx,
+        endInsetPx = endInsetPx,
+        rtl = rtl,
+    )
 
     fun isSwipeUp(totalDy: Float, thresholdPx: Float): Boolean =
         thresholdPx > 0f && totalDy <= -thresholdPx

@@ -176,6 +176,33 @@ class EdgeStripGeometryTest {
         assertEquals(touch.bottom, clamped.bottom)
         assertEquals(touch.height, clamped.height)
     }
+
+    @Test
+    fun rtlEdgeStripUsesLeftEdgeWithTheSameRealEndInsetRectangle() {
+        val touch = EdgeStripGeometry.touchRect(
+            viewWidth = 1000,
+            viewHeight = 2000,
+            stripTopPx = 100f,
+            stripHeightPx = 1600f,
+            edgeWidthPx = 100f,
+            endInsetPx = 50f,
+            rtl = true,
+        )
+        assertEquals(50, touch.left)
+        assertEquals(150, touch.right)
+        assertEquals(100, touch.top)
+        assertEquals(1700, touch.bottom)
+        assertEquals(touch, EdgeStripGeometry.exclusionRect(touch))
+        assertTrue(EdgeStripGeometry.edgeZoneContains(50f, 1000, 130f, endInsetPx = 50f, rtl = true))
+        assertTrue(EdgeStripGeometry.edgeZoneContains(179.9f, 1000, 130f, endInsetPx = 50f, rtl = true))
+        assertFalse(EdgeStripGeometry.edgeZoneContains(180f, 1000, 130f, endInsetPx = 50f, rtl = true))
+        assertFalse(EdgeStripGeometry.edgeZoneContains(49f, 1000, 130f, endInsetPx = 50f, rtl = true))
+        assertFalse(EdgeStripGeometry.edgeZoneContains(950f, 1000, 130f, endInsetPx = 50f, rtl = true))
+        // LTR is unchanged.
+        assertTrue(EdgeStripGeometry.edgeZoneContains(870.1f, 1000, 130f, endInsetPx = 50f))
+        assertFalse(EdgeStripGeometry.edgeZoneContains(819.9f, 1000, 130f, endInsetPx = 50f))
+        assertFalse(EdgeStripGeometry.edgeZoneContains(950f, 1000, 130f, endInsetPx = 50f))
+    }
 }
 
 class HomeMetricsTest {

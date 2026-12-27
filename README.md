@@ -98,7 +98,12 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
 1. Open **Paper** once from the app drawer (it registers both `HOME` and `LAUNCHER`).
 2. Long-press empty space on the home screen (or anywhere on the home header, including
    the default Full date) to open the options panel.
-3. When Paper is not the default home app, **Set as default launcher** appears near the
+3. The default-launcher state is tri-state (`UNKNOWN`, `DEFAULT`, `NOT_DEFAULT`).
+   **Set as default launcher** appears only when the state is confirmed `NOT_DEFAULT`;
+   an initial unknown state or a failed `RoleManager` query keeps the last confirmed
+   value and hides the row until confirmed. Queries go through one ordered gate
+   (`OrderedQueryGate`), so an older answer cannot replace a newer one. When confirmed
+   not default, **Set as default launcher** appears near the
    top above **Style**. One tap opens Android's own role dialog (`RoleManager`, `ROLE_HOME`);
    after granting, the row disappears. Cancelling the dialog (Back or outside tap) never
    opens settings by itself: the first row still requests the dialog, and a cancelled
@@ -299,11 +304,18 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Header heights are measured with Compose `TextMeasurer` at the real width/font scale and
    combined with fixed spacing constants; `HomeCompactLayout.requiredFavoritesHeightDp`
    gives the compact/normal space favorites need and includes the measured empty-favorites
-   hint height when there are no favorites. If space is tight the header falls back
-   in the defined order Month → Week → Short date, then Analog/Words → Digital (e.g. Month +
-   Analog → Week + Analog → Short + Analog → Short + Digital); if even the smallest does not
-   fit, the smallest is used and the existing compact favorite scrolling keeps favorites
-   reachable. Both Words (widest wording) and Digital (fixed sample list covering all hours
+   hint height when there are no favorites, while `minimumFavoritesHeightDp` reserves at
+   least one full scrollable favorite row. Header selection prefers the first candidate
+   fitting the full favorites height, then one fitting that minimum reserve, then the final
+   compact fallback (`NONE` + Short date), so favorites stay reachable (including 320 dp
+   high compact landscape at 100% and 200% text for every lettering). The version 1.0
+   default (`NONE` + Full, Print) keeps its unchanged default path and still fits at 320 dp
+   compact at both 100% and 200%. Otherwise the header falls back in the defined order
+   Month → Week → Short date, then Analog/Words → Digital (e.g. Month + Analog → Week +
+   Analog → Short + Analog → Short + Digital). Week/Month grids are built only when a
+   candidate can show them, and the 24 formatted Digital reserve times are cached per
+   locale tag/hour format/pattern provider (`HeaderFormatting.digitalReserveTimes`).
+   Both Words (widest wording) and Digital (fixed sample list covering all hours
    and digits) reserve their measured maximum height, so the header never jumps per minute.
    With a search active, a refresh reuses the grouping already computed off the main thread
    while the current query still matches it (only a changed query or blank state rebuilds),
@@ -452,7 +464,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    precomputed keys with no empty first frame or previous-query rows. Visible favorites
    reconcile synchronously from the keyed map after every edit (remove-then-add at once sees
    the updated six limit), and a load during a user edit merges refreshed labels by key into
-   the current favorites, persisting only real changes and never dropping the edit.
+   the current favorites, persisting only real changes and never dropping the edit. Picker
+   candidates recompute through `AppSearch.pickerCandidates(apps, favorites, …)` after
+   recovery and first-run default seeding as well as normal edits. A failed app load keeps
+   the old rows and `appsLoaded` state, leaves the request pending via `RefreshQueue.release`,
+   and retries up to `AppLoadRetryPolicy.MAX_ATTEMPTS` (3) with 250/500 ms delay only while
+   the activity is resumed; before the first successful load All apps shows "Loading apps…"
+   instead of "No apps found".
 7. **Long press.** Every favorite row and all-apps row uses `combinedClickable` plus a
    labelled custom "Options for …" action and opens the same quiet bottom panel: **App
    info** (`LauncherApps.startAppDetailsActivity` with the component and user of the app,
@@ -479,7 +497,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Paper is not default, **Set as default launcher** near the top above Style (role dialog
    via `RoleManager` with the settings fallbacks described above; absent when default);
    the Mono/Paper switch (one selectable control group; applies immediately and is
-   persisted with `commit()` off the main thread); three quiet option rows below Style for
+   persisted with `commit()` off the main thread; waiting setting changes coalesce to the
+   latest value per key in one background write, with `commit()` result checked and retried
+   up to three times on IO); three quiet option rows below Style for
    **CLOCK** (None / Digital / Words / Analog), **CALENDAR** (visible labels Full /
    Short / Week / Month so the row fits on one line on a 411 dp phone, with TalkBack
    descriptions Full date / Short date / Week / Month) and **LETTERING** (Print / Patrick /
@@ -531,7 +551,12 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     the main thread at load time). Header candidate heights are measured once per width/density/font
     scale/locale/look/choices (TextMeasurer), with Words and Digital reserving fixed
     maximum heights, while the minute timer itself exists only while resumed and home is
-    visible. Favorites writes go through one
+    visible. Settings writes use `PreferenceWriteBuffer` to combine pending keys with the
+    latest value in one `SharedPreferences.Editor.commit()` batch; `PreferenceWriteRetry`
+    checks the boolean result and retries up to three times with a 50 ms sleep on IO
+    without blocking the main thread or adding UI messages. App loads return explicit
+    success/failure, keep old rows and the pending request on failure, and retry only while
+    resumed. Favorites writes go through one
     ordered save queue: each save runs on IO, exceptions are caught per save, and later
     saves still run; the initial read is enqueued before any save (edits and full-removal
     signals arriving before the read completes are queued as mutations and applied on top
@@ -584,14 +609,18 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
 
 ## Edge alphabet and gesture navigation: exact working area
 
-- **Touch area:** the rightmost 52 dp of the screen for the strip's vertical bounds — on
-  the 412 × 915.6 dp reference screen, x = 360–412 dp, y = 90–825.6 dp, shifted left by any
-  display-cutout / navigation-bar end inset in landscape. The visible strip is 44.2 dp wide
-  right-aligned inside that touch area.
+- **Touch area:** the physical end edge of the screen: rightmost 52 dp in LTR and leftmost
+  52 dp in RTL, shifted inward by the real display-cutout / navigation-bar end inset in
+  landscape — on the 412 × 915.6 dp reference screen LTR is x = 360–412 dp, y = 90–825.6 dp,
+  and RTL mirrors to the left edge plus that inset. The visible strip is 44.2 dp wide
+  aligned to the same end edge. `EdgeStripGeometry.touchRect(..., rtl)` builds that single
+  direction-aware physical rectangle; `AlphabetOverlay` uses it for the system gesture
+  exclusion, and `HomeGestures.isInEdgeZone`/`EdgeStripGeometry.edgeZoneContains` use the
+  same rectangle for the home swipe guard in both directions.
 - **System gesture exclusion rectangle:** the full touch area, with identical
-  left/right/top/bottom edges (on the reference screen x = 360–412 dp,
-  y = 90–825.6 dp). `EdgeStripGeometry.exclusionRect` returns that full rectangle and
-  `EdgeStripGeometryTest` covers it. `View.setSystemGestureExclusionRects` documents that
+  left/right/top/bottom edges (on the reference screen LTR x = 360–412 dp,
+  y = 90–825.6 dp; RTL mirrors with the end inset). `EdgeStripGeometry.exclusionRect`
+  returns that full rectangle and `EdgeStripGeometryTest` covers both directions. `View.setSystemGestureExclusionRects` documents that
   the 200 dp limit on vertical gesture exclusion "does not apply while the navigation bar
   is stickily hidden, nor to the input method and home activity", and AOSP exempts home
   activity windows from the clamp. As the default home app Paper therefore requests the
@@ -922,12 +951,12 @@ app/src/main/java/app/paper/launcher/
                                     ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 227 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 243 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (227 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (243 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
@@ -940,23 +969,27 @@ variant, JUnit 4):
   parsing (missing/blank/garbage fall back to None/Full date/Print; case/whitespace
   parsed), and StoredChoicePolicy protects a user choice from a late startup value for
   style/clock/calendar/lettering.
-- `HomeCompactHeaderHeightTest` (2): requiredFavoritesHeightDp from compact/normal
-  HomeCompactLayout/HomeMetrics values, zero favorites, and empty-favorites hint height
-  included when there are no favorites.
-- `HeaderFormattingTest` (9): Digital `Hm`/`hm` skeletons by 12/24-hour with all day-period
+- `HomeCompactHeaderHeightTest` (3): requiredFavoritesHeightDp from compact/normal
+  HomeCompactLayout/HomeMetrics values, zero favorites, empty-favorites hint height
+  included when there are no favorites, and minimum one-row reserve.
+- `HeaderFormattingTest` (10): Digital `Hm`/`hm` skeletons by 12/24-hour with all day-period
   markers a/b/B and adjoining spaces stripped (quoting preserved, no hardcoded fallback),
   Short date best-pattern skeleton order/names (US/GB French), Words fallback to Digital
   outside English, spoken time, 12h TalkBack AM/PM while visible clock omits it, fixed
   Digital reserve samples covering all hours and every Arabic-Indic/Persian/Thai locale
-  digit, default header predicate, locale decimal digits on visible time and short date.
+  digit, cached reserve times per language/hour format, default header predicate, locale
+  decimal digits on visible time and short date.
 - `CalendarGridTest` (6): locale first day (US Sunday/GB Monday) and narrow weekday
   labels, week row starting on locale first day with today marked, August 2026 six-week
   month grid, leap February 2024 29 days, localized month names, locale decimal digits on
   week/month day numbers with Latin digits unchanged.
-- `HeaderLayoutPolicyTest` (5): fallback order Month→Week→Short then Analog/Words→Digital,
+- `HeaderLayoutPolicyTest` (9): fallback order Month→Week→Short then Analog/Words→Digital,
   first fitting candidate / smallest fallback, measured height composition constants,
-  minute tick active only when resumed + home visible + clock shown, next-minute delay
-  landing on the minute boundary (rounding up, wake margin).
+  minimum-favorites reserve priority and final compact fallback, all four letterings at
+  320 dp compact at 100%/200% keeping a full scrollable favorite row, default None+Full
+  Print still fitting, Week/Month build predicates, minute tick active only when resumed +
+  home visible + clock shown, next-minute delay landing on the minute boundary (rounding
+  up, wake margin).
 - `HeaderTapGuardTest` (4): first/after-guard taps allowed, guard at least the 160 ms
   transition, fast repeated taps blocked in either direction, conservative negative delta,
   late-delivered second tap judged by touch-down time, and non-touch taps using callback
@@ -968,14 +1001,17 @@ variant, JUnit 4):
   (clock 25.8 / week-day 11.76 / month-day 9.92 / month-name 16.28–18.5 / weekday initials
   7.64–8.30 dp) including Reenie alpha/word scale, day-number fit factor, and the default
   header predicate requiring Print.
-- `AllAppsAndPickerSyncTest` (4): picker filters precomputed keys for current query only,
+- `AllAppsAndPickerSyncTest` (5): picker filters precomputed keys for current query only,
+  picker candidates follow recovered/default-seeded favorites through the same path,
   all-apps grouping always matches current query with no stale sections, live valid letter
   selection is not overwritten by a load, computed grouping reused only while its query
   still matches (changed query/blank rebuilds).
 - `FavoriteMergeTest` (3): merge refreshed labels/system flags by key while preserving
   user edits/order/added/removed entries, unchanged merge returns same instance, sync
   keyed-map reconcile after remove-then-add respects six limit immediately.
-- `DefaultLauncherPolicyTest` (4): set-default row visibility, cancel hint row state
+- `DefaultLauncherPolicyTest` (6): tri-state set-default/choose row visibility only for
+  confirmed NOT_DEFAULT, failed query keeps last confirmed state, ordered query gate rejects
+  older answers, cancel hint row state
   transitions (show on cancel while not default, survive observed-not-default, clear on
   default), granted/cancelled outcomes, cancelled never falls back automatically while
   unavailable role falls back in Home settings → app details → message order.
@@ -1024,9 +1060,10 @@ variant, JUnit 4):
 - `EdgeScrubControllerTest` (3): down/move/up changes only on letter change, cancel ends
   without change and the next scrub works fresh, leaving All apps (active predicate false)
   stops the scrub before any letter and starts fresh next time.
-- `EdgeStripGeometryTest` (2): touch area and full exclusion rect are identical,
+- `EdgeStripGeometryTest` (3): touch area and full exclusion rect are identical,
   clamped fallback shares left/right/bottom and stays inside touch and is clamped to touch
-  height, end inset shifts both.
+  height, end inset shifts both, and RTL uses the left edge with the same real end inset
+  rectangle and home zone boundaries.
 - `FavoriteListOpsTest` (9): six-visible cap, hidden favorite does not block adding,
   toggle/full semantics, stored bound 12 prunes only hidden never visible, remove/move,
   replace/dedupe, package+user removal, full-removal no-op when user id is absent/unknown,
@@ -1062,10 +1099,17 @@ variant, JUnit 4):
   later save works, clamp at 12 and keep hidden entries, drops negative user ids, edit
   sequence persists across instances.
 - `HomeGesturesTest` (5): header tap maps to All apps and long press maps to Options with
-  right-edge zone priority, favorites scroll enabled only for known positive overflow, edge
+  right-edge zone priority and RTL left-edge/end-inset priority, favorites scroll enabled
+  only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
   overflow padding reserving the bottom inset outside the scroll viewport plus top gap.
+- `AppLoadRetryPolicyTest` (2): limited retry attempts with 250/500 ms delays only while
+  resumed, and failed load releases the queue in-flight slot while keeping the request
+  pending for retry.
+- `PreferenceWriteBufferTest` (4): waiting writes coalesce latest value per key into one
+  batch, ordered in-flight/newer batches stay separate, failed batch restore keeps newer
+  pending values, and checked commit retries are limited with delay.
 - `HomeCompactLayoutTest` (5): landscape 275 dp/six favorites shows five whole rows,
   short 320×457-like area shows six whole rows, every standard viewport lands on a
   whole-row boundary with the top gap, less than one row of space still yields a positive

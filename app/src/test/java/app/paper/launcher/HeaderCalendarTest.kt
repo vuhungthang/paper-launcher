@@ -8,6 +8,9 @@ import app.paper.launcher.core.HeaderChoice
 import app.paper.launcher.core.HeaderFormatting
 import app.paper.launcher.core.HeaderLayoutPolicy
 import app.paper.launcher.core.HeaderMetrics
+import app.paper.launcher.core.HomeCompactLayout
+import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.TimeScheduling
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -21,6 +24,7 @@ import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -176,6 +180,26 @@ class HeaderFormattingTest {
         assertEquals(LocalTime.of(23, 41), samples.last())
         assertEquals((0..23).toList(), samples.map { it.hour })
         assertEquals(samples, HeaderFormatting.digitalReserveSamples())
+    }
+
+    @Test
+    fun digitalReserveTimesCacheByLanguageAndHourFormat() {
+        val locale = Locale.forLanguageTag("en-CA")
+        val patterns = RecordingPatterns(mapOf("Hm" to "HH:mm", "hm" to "hh:mm"))
+        val first = HeaderFormatting.digitalReserveTimes(locale, is24Hour = true, patterns = patterns)
+        assertEquals(24, first.size)
+        assertEquals("00:00", first.first())
+        val callsAfterFirst = patterns.calls.size
+        val second = HeaderFormatting.digitalReserveTimes(locale, is24Hour = true, patterns = patterns)
+        assertSame(first, second)
+        assertEquals(callsAfterFirst, patterns.calls.size)
+
+        val twelve = HeaderFormatting.digitalReserveTimes(locale, is24Hour = false, patterns = patterns)
+        assertEquals("12:00", twelve.first())
+        assertFalse(first === twelve)
+        assertTrue(patterns.calls.size > callsAfterFirst)
+        val twelveAgain = HeaderFormatting.digitalReserveTimes(locale, is24Hour = false, patterns = patterns)
+        assertSame(twelve, twelveAgain)
     }
 
     @Test
@@ -485,6 +509,173 @@ class HeaderLayoutPolicyTest {
         assertEquals(
             candidates[3],
             HeaderLayoutPolicy.selectHeader(candidates, heights, availableHeightDp = 300f, favoritesHeightDp = 350f),
+        )
+    }
+
+    @Test
+    fun minimumFavoritesReservePrefersFittingCandidateThenCompactFallback() {
+        val fallback = HeaderLayoutPolicy.compactFallback()
+        val higher = c(ClockStyle.DIGITAL, CalendarStyle.MONTH)
+        val smaller = c(ClockStyle.DIGITAL, CalendarStyle.SHORT)
+        val heights = mapOf(
+            higher to 300f,
+            smaller to 250f,
+            fallback to 100f,
+        )
+        // Full favorites fit for none; the smaller real candidate still fits the one-row reserve.
+        assertEquals(
+            smaller,
+            HeaderLayoutPolicy.selectHeader(
+                candidates = listOf(higher, smaller),
+                headerHeightsDp = heights,
+                availableHeightDp = 320f,
+                favoritesHeightDp = 100f,
+                minimumFavoritesHeightDp = 60f,
+                compactFallback = fallback,
+            ),
+        )
+        // When no real candidate leaves one row, use the final compact fallback.
+        val tight = heights + (smaller to 280f)
+        assertEquals(
+            fallback,
+            HeaderLayoutPolicy.selectHeader(
+                candidates = listOf(higher, smaller),
+                headerHeightsDp = tight,
+                availableHeightDp = 320f,
+                favoritesHeightDp = 100f,
+                minimumFavoritesHeightDp = 60f,
+                compactFallback = fallback,
+            ),
+        )
+        // Full-favorites fit has priority over the compact fallback.
+        val roomy = mapOf(higher to 120f, smaller to 110f, fallback to 80f)
+        assertEquals(
+            higher,
+            HeaderLayoutPolicy.selectHeader(
+                candidates = listOf(higher, smaller),
+                headerHeightsDp = roomy,
+                availableHeightDp = 320f,
+                favoritesHeightDp = 150f,
+                minimumFavoritesHeightDp = 60f,
+                compactFallback = fallback,
+            ),
+        )
+    }
+
+    @Test
+    fun digitalFullNeverStealsFavoritesAt320CompactForAnyLetteringAndScale() {
+        val fallback = HeaderLayoutPolicy.compactFallback()
+        val digitalFull = c(ClockStyle.DIGITAL, CalendarStyle.FULL)
+        val minimumFavorites = HomeCompactLayout.minimumFavoritesHeightDp(
+            compact = true,
+            bottomInsetDp = 24f,
+        )
+        assertEquals(80f, minimumFavorites, 0.001f)
+        for (style in LetteringStyle.entries) {
+            for (fontScale in listOf(1f, 2f)) {
+                val heights = compactDigitalFullHeights(style, fontScale)
+                val chosen = HeaderLayoutPolicy.selectHeader(
+                    candidates = listOf(digitalFull),
+                    headerHeightsDp = heights,
+                    availableHeightDp = 320f,
+                    favoritesHeightDp = HomeCompactLayout.requiredFavoritesHeightDp(
+                        visibleCount = 6,
+                        compact = true,
+                        bottomInsetDp = 24f,
+                    ),
+                    minimumFavoritesHeightDp = minimumFavorites,
+                    compactFallback = fallback,
+                )
+                val chosenHeight = heights.getValue(chosen)
+                val fitsMin = heights.getValue(digitalFull) + minimumFavorites <= 320f + 0.001f
+                val label = "$style@$fontScale"
+                if (fitsMin) assertEquals(label, digitalFull, chosen)
+                else assertEquals(label, fallback, chosen)
+                assertTrue(
+                    "$style@$fontScale still reserves one row",
+                    chosenHeight + minimumFavorites <= 320f + 0.001f,
+                )
+                val plan = HomeCompactLayout.plan(
+                    availableHeightDp = 320f - chosenHeight,
+                    bottomInsetDp = 24f,
+                    visibleCount = 6,
+                )
+                assertTrue(
+                    "$style@$fontScale favorites viewport ${plan.viewportHeightDp}",
+                    plan.viewportHeightDp >= HomeCompactLayout.ROW_HEIGHT_DP,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun defaultNoneFullPrintHeaderStillFitsAt320Compact() {
+        val fallback = HeaderLayoutPolicy.compactFallback()
+        val defaultChoice = c(ClockStyle.NONE, CalendarStyle.FULL)
+        val minimumFavorites = HomeCompactLayout.minimumFavoritesHeightDp(true, 24f)
+        for (fontScale in listOf(1f, 2f)) {
+            val line = 29f * 1.14f * fontScale
+            val heights = mapOf(
+                defaultChoice to (3f + HeaderMetrics.MARK_TOP_GAP_DP + HeaderMetrics.MARK_HEIGHT_DP + 2f * line),
+                fallback to (3f + HeaderMetrics.MARK_TOP_GAP_DP + HeaderMetrics.MARK_HEIGHT_DP + line),
+            )
+            assertEquals(
+                defaultChoice,
+                HeaderLayoutPolicy.selectHeader(
+                    candidates = HeaderLayoutPolicy.fallbackCandidates(
+                        ClockStyle.NONE,
+                        CalendarStyle.FULL,
+                    ),
+                    headerHeightsDp = heights,
+                    availableHeightDp = 320f,
+                    favoritesHeightDp = 296f,
+                    minimumFavoritesHeightDp = minimumFavorites,
+                    compactFallback = fallback,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun fullOnlyNeverNeedsWeekOrMonthBuilds() {
+        val fullOnly = HeaderLayoutPolicy.fallbackCandidates(ClockStyle.DIGITAL, CalendarStyle.FULL)
+        assertFalse(HeaderLayoutPolicy.needsCalendar(fullOnly, CalendarStyle.WEEK))
+        assertFalse(HeaderLayoutPolicy.needsCalendar(fullOnly, CalendarStyle.MONTH))
+        val month = HeaderLayoutPolicy.fallbackCandidates(ClockStyle.DIGITAL, CalendarStyle.MONTH)
+        assertTrue(HeaderLayoutPolicy.needsCalendar(month, CalendarStyle.WEEK))
+        assertTrue(HeaderLayoutPolicy.needsCalendar(month, CalendarStyle.MONTH))
+    }
+
+    private fun compactDigitalFullHeights(
+        style: LetteringStyle,
+        fontScale: Float,
+    ): Map<HeaderChoice, Float> {
+        val fallback = HeaderLayoutPolicy.compactFallback()
+        val digitalFull = c(ClockStyle.DIGITAL, CalendarStyle.FULL)
+        val metrics = LetteringPolicy.metrics(style)
+        val chrome = 3f + HeaderMetrics.MARK_TOP_GAP_DP + HeaderMetrics.MARK_HEIGHT_DP
+        val dateLine = 33.06f * fontScale
+        val isPrint = style == LetteringStyle.PRINT
+        val digital = if (isPrint) {
+            dateLine
+        } else {
+            29f * LetteringPolicy.scale(style, app.paper.launcher.core.LetteringRole.DIGIT) *
+                metrics.lineHeightFactor * fontScale
+        }
+        val full = if (isPrint) {
+            2f * dateLine
+        } else {
+            2f * HeaderMetrics.HANDWRITTEN_FULL_DATE_COMPACT_LINE_HEIGHT_SP * fontScale
+        }
+        val short = if (isPrint) {
+            dateLine
+        } else {
+            24f * LetteringPolicy.scale(style, app.paper.launcher.core.LetteringRole.WORD) *
+                metrics.lineHeightFactor * fontScale
+        }
+        return mapOf(
+            digitalFull to (chrome + digital + HeaderMetrics.CLOCK_CALENDAR_GAP_DP + full),
+            fallback to (chrome + short),
         )
     }
 

@@ -9,6 +9,7 @@ import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.AppSection
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.AppKey
+import app.paper.launcher.model.Favorite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -51,6 +52,58 @@ class AllAppsAndPickerSyncTest {
                 favoriteKeys = favoriteKeys,
                 excludeFavorites = false,
                 query = "notes",
+            ).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun pickerCandidatesFollowRecoveredOrSeededFavoritesThroughSamePath() {
+        val apps = listOf(
+            app("pkg.notes", "Notes"),
+            app("pkg.cafe", "Café"),
+            app("pkg.maps", "Maps"),
+        )
+        val before = listOf(
+            Favorite(packageName = "pkg.notes", activityName = "Main", label = "Notes", userSerial = 0L),
+        )
+        assertEquals(
+            listOf("pkg.cafe", "pkg.maps"),
+            AppSearch.pickerCandidates(
+                apps = apps,
+                favorites = before,
+                excludeFavorites = true,
+                query = "",
+            ).map { it.packageName },
+        )
+        // Recovery/seeding replaced favorites while the picker stayed open.
+        val recoveredOrSeeded = listOf(
+            Favorite(packageName = "pkg.notes", activityName = "Main", label = "Notes", userSerial = 0L),
+            Favorite(packageName = "pkg.cafe", activityName = "Main", label = "Café", userSerial = 0L),
+        )
+        assertEquals(
+            listOf("pkg.maps"),
+            AppSearch.pickerCandidates(
+                apps = apps,
+                favorites = recoveredOrSeeded,
+                excludeFavorites = true,
+                query = "",
+            ).map { it.packageName },
+        )
+        assertTrue(
+            AppSearch.pickerHasCandidates(
+                apps = apps,
+                favorites = recoveredOrSeeded,
+                excludeFavorites = true,
+            ),
+        )
+        // Replace picker keeps all apps visible regardless of favorites.
+        assertEquals(
+            apps.map { it.packageName },
+            AppSearch.pickerCandidates(
+                apps = apps,
+                favorites = recoveredOrSeeded,
+                excludeFavorites = false,
+                query = "",
             ).map { it.packageName },
         )
     }

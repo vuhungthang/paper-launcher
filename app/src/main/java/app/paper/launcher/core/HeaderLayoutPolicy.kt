@@ -54,6 +54,14 @@ object HeaderLayoutPolicy {
         return result
     }
 
+    fun compactFallback(): HeaderChoice = HeaderChoice(ClockStyle.NONE, CalendarStyle.SHORT)
+
+    fun needsCalendar(candidates: List<HeaderChoice>, calendar: CalendarStyle): Boolean =
+        candidates.any { it.calendar == calendar }
+
+    fun needsClock(candidates: List<HeaderChoice>, clock: ClockStyle): Boolean =
+        candidates.any { it.clock == clock }
+
     fun clockHeightDp(clock: ClockStyle, digitalHeightDp: Float, wordsHeightDp: Float): Float =
         when (clock) {
             ClockStyle.NONE -> 0f
@@ -120,12 +128,33 @@ object HeaderLayoutPolicy {
         headerHeightsDp: Map<HeaderChoice, Float>,
         availableHeightDp: Float,
         favoritesHeightDp: Float,
+        minimumFavoritesHeightDp: Float? = null,
+        compactFallback: HeaderChoice? = null,
     ): HeaderChoice {
         if (candidates.isEmpty()) return HeaderChoice(ClockStyle.NONE, CalendarStyle.FULL)
         for (candidate in candidates) {
             val height = headerHeightsDp[candidate] ?: continue
             if (height + favoritesHeightDp <= availableHeightDp + HeaderMetrics.FAVORITES_EPSILON_DP) {
                 return candidate
+            }
+        }
+        if (minimumFavoritesHeightDp != null) {
+            for (candidate in candidates) {
+                val height = headerHeightsDp[candidate] ?: continue
+                if (height + minimumFavoritesHeightDp <=
+                    availableHeightDp + HeaderMetrics.FAVORITES_EPSILON_DP
+                ) {
+                    return candidate
+                }
+            }
+            if (compactFallback != null) {
+                val height = headerHeightsDp[compactFallback]
+                if (height != null &&
+                    height + minimumFavoritesHeightDp <=
+                    availableHeightDp + HeaderMetrics.FAVORITES_EPSILON_DP
+                ) {
+                    return compactFallback
+                }
             }
         }
         return candidates.last()

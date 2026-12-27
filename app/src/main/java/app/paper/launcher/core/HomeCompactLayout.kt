@@ -40,6 +40,18 @@ object HomeCompactLayout {
         viewportHeightPx > 0 && contentHeightPx > viewportHeightPx
 
     /**
+     * Minimum space that keeps at least one full favorites row visible and scrollable.
+     */
+    fun minimumFavoritesHeightDp(
+        compact: Boolean,
+        bottomInsetDp: Float,
+    ): Float = requiredFavoritesHeightDp(
+        visibleCount = 1,
+        compact = compact,
+        bottomInsetDp = bottomInsetDp,
+    )
+
+    /**
      * Height the favorites need from the existing compact/normal layout metrics so the
      * header policy can shrink the header before stealing favorite space.
      */

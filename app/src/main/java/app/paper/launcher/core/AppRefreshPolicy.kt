@@ -80,6 +80,25 @@ class RefreshQueue {
         if (ticket > completed) completed = ticket
         return requests > ticket
     }
+
+    /**
+     * Ends an attempt that could not complete without advancing [completed], leaving the
+     * request pending so a resume/event can retry it later.
+     */
+    fun release(ticket: Long) {
+        inFlight = false
+    }
+}
+
+object AppLoadRetryPolicy {
+    const val MAX_ATTEMPTS = 3
+    const val RETRY_DELAY_MS = 250L
+
+    fun retryDelayMs(failedAttempts: Int): Long =
+        RETRY_DELAY_MS * failedAttempts.coerceAtLeast(1)
+
+    fun shouldRetryAfterFailure(failedAttempts: Int, activityResumed: Boolean): Boolean =
+        activityResumed && failedAttempts in 1 until MAX_ATTEMPTS
 }
 
 object AppFreshnessPolicy {

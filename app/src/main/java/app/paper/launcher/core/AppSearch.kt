@@ -2,6 +2,7 @@ package app.paper.launcher.core
 
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.AppKey
+import app.paper.launcher.model.Favorite
 
 object AppSearch {
     fun searchKey(label: String): String =
@@ -28,5 +29,28 @@ object AppSearch {
     ): List<AppEntry> {
         val candidates = if (excludeFavorites) apps.filter { it.key !in favoriteKeys } else apps
         return filter(candidates, query)
+    }
+
+    fun pickerCandidates(
+        apps: List<AppEntry>,
+        favorites: List<Favorite>,
+        excludeFavorites: Boolean,
+        query: String,
+    ): List<AppEntry> = pickerCandidates(
+        apps = apps,
+        favoriteKeys = if (excludeFavorites) favorites.map { it.key }.toHashSet() else emptySet(),
+        excludeFavorites = excludeFavorites,
+        query = query,
+    )
+
+    fun pickerHasCandidates(
+        apps: List<AppEntry>,
+        favorites: List<Favorite>,
+        excludeFavorites: Boolean,
+    ): Boolean = if (excludeFavorites) {
+        val favoriteKeys = favorites.map { it.key }.toHashSet()
+        apps.any { it.key !in favoriteKeys }
+    } else {
+        apps.isNotEmpty()
     }
 }

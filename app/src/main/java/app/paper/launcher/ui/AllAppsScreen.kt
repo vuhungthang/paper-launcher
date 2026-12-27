@@ -161,7 +161,11 @@ fun AllAppsScreen(
             ) {
                 if (sections.isEmpty()) {
                     BasicText(
-                        text = if (vm.query.isBlank()) "No apps found" else "No apps match \"${vm.query}\"",
+                        text = when {
+                            !vm.appsLoaded -> "Loading apps…"
+                            vm.query.isBlank() -> "No apps found"
+                            else -> "No apps match \"${vm.query}\""
+                        },
                         style = PaperType.secondary(look, 18f),
                         modifier = Modifier.padding(start = startPad, end = listEndPad, top = 32.dp),
                     )

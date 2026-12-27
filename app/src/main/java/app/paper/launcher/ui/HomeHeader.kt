@@ -343,15 +343,19 @@ internal fun rememberHomeHeaderState(
     val preferredClock = remember(clockStyle, locale) {
         HeaderFormatting.effectiveClock(clockStyle, locale)
     }
-    val candidates = remember(preferredClock, calendarStyle) {
+    val preferredCandidates = remember(preferredClock, calendarStyle) {
         HeaderLayoutPolicy.fallbackCandidates(preferredClock, calendarStyle)
     }
-    val needsWords = candidates.any { it.clock == ClockStyle.WORDS }
-    val needsDigital = candidates.any { it.clock == ClockStyle.DIGITAL }
-    val needsFull = candidates.any { it.calendar == CalendarStyle.FULL }
-    val needsShort = candidates.any { it.calendar == CalendarStyle.SHORT }
-    val needsWeek = candidates.any { it.calendar == CalendarStyle.WEEK }
-    val needsMonth = candidates.any { it.calendar == CalendarStyle.MONTH }
+    val compactFallback = HeaderLayoutPolicy.compactFallback()
+    val candidates = remember(preferredCandidates, compactFallback) {
+        (preferredCandidates + compactFallback).distinct()
+    }
+    val needsWords = HeaderLayoutPolicy.needsClock(candidates, ClockStyle.WORDS)
+    val needsDigital = HeaderLayoutPolicy.needsClock(candidates, ClockStyle.DIGITAL)
+    val needsFull = HeaderLayoutPolicy.needsCalendar(candidates, CalendarStyle.FULL)
+    val needsShort = HeaderLayoutPolicy.needsCalendar(candidates, CalendarStyle.SHORT)
+    val needsWeek = HeaderLayoutPolicy.needsCalendar(candidates, CalendarStyle.WEEK)
+    val needsMonth = HeaderLayoutPolicy.needsCalendar(candidates, CalendarStyle.MONTH)
     val digitalText = if (needsDigital) {
         remember(time.hour, time.minute, locale, is24Hour) {
             HeaderFormatting.digitalTime(time, locale, is24Hour, patterns)
@@ -362,12 +366,25 @@ internal fun rememberHomeHeaderState(
     val shortDate = remember(date, locale) {
         HeaderFormatting.shortDate(date, locale, patterns)
     }
-    val weekRow = remember(date, locale) {
-        CalendarGrid.week(date, locale)
+    val weekRow = if (needsWeek) {
+        remember(date, locale) { CalendarGrid.week(date, locale) }
+    } else {
+        remember { WeekRow(days = emptyList()) }
     }
-    val yearMonth = remember(date) { YearMonth.from(date) }
-    val monthGrid = remember(yearMonth, date, locale) {
-        CalendarGrid.month(yearMonth, date, locale)
+    val monthGrid = if (needsMonth) {
+        val yearMonth = remember(date) { YearMonth.from(date) }
+        remember(yearMonth, date, locale) { CalendarGrid.month(yearMonth, date, locale) }
+    } else {
+        remember {
+            MonthGrid(
+                yearMonth = YearMonth.of(1970, 1),
+                monthName = "",
+                weekdayLabels = emptyList(),
+                weeks = emptyList(),
+                todayRow = null,
+                todayColumn = null,
+            )
+        }
     }
     val cellWidthPx = (headerWidthPx / 7f).coerceAtLeast(1f)
     val letteringTypeface = rememberLetteringTypeface(lettering)
@@ -380,8 +397,13 @@ internal fun rememberHomeHeaderState(
         letteringTypeface,
         weekRow,
         monthGrid,
+        needsWeek,
+        needsMonth,
     ) {
-        if (lettering == LetteringStyle.PRINT || letteringTypeface == null) {
+        if (lettering == LetteringStyle.PRINT ||
+            letteringTypeface == null ||
+            (!needsWeek && !needsMonth)
+        ) {
             1f
         } else {
             val paint = letteringPaint(letteringTypeface)
@@ -410,15 +432,26 @@ internal fun rememberHomeHeaderState(
                     neighborClearancePx = clearancePx,
                 )
             }
-            val weekFactor = factorFor(
-                weekRow.days.map { it.dayLabel },
-                if (compact) 15.0f else 16.0f,
-            )
-            val monthFactor = factorFor(
-                monthGrid.weeks.flatMap { it }.mapNotNull { it.label },
-                if (compact) 12.5f else 13.5f,
-            )
-            minOf(weekFactor, monthFactor)
+            var factor = 1f
+            if (needsWeek) {
+                factor = minOf(
+                    factor,
+                    factorFor(
+                        weekRow.days.map { it.dayLabel },
+                        if (compact) 15.0f else 16.0f,
+                    ),
+                )
+            }
+            if (needsMonth) {
+                factor = minOf(
+                    factor,
+                    factorFor(
+                        monthGrid.weeks.flatMap { it }.mapNotNull { it.label },
+                        if (compact) 12.5f else 13.5f,
+                    ),
+                )
+            }
+            factor
         }
     }
 
@@ -435,11 +468,11 @@ internal fun rememberHomeHeaderState(
     val digitalHeightDp = if (needsDigital) {
         remember(headerWidthPx, density, locale, look, compact, is24Hour, lettering) {
             val style = digitalStyle(look, compact, lettering)
-            HeaderFormatting.digitalReserveSamples().maxOf { sample ->
+            HeaderFormatting.digitalReserveTimes(locale, is24Hour, patterns).maxOf { text ->
                 measureTextHeightDp(
                     measurer = textMeasurer,
                     density = density,
-                    text = HeaderFormatting.digitalTime(sample, locale, is24Hour, patterns),
+                    text = text,
                     style = style,
                     maxWidthPx = headerWidthPx,
                 )
@@ -569,11 +602,21 @@ internal fun rememberHomeHeaderState(
         bottomInsetDp = bottomInsetDp,
         emptyHintHeightDp = if (visibleFavorites == 0) emptyHintHeightDp else 0f,
     )
+    val minimumFavoritesHeightDp = if (visibleFavorites > 0) {
+        HomeCompactLayout.minimumFavoritesHeightDp(
+            compact = compact,
+            bottomInsetDp = bottomInsetDp,
+        )
+    } else {
+        0f
+    }
     val choice = HeaderLayoutPolicy.selectHeader(
-        candidates = candidates,
+        candidates = preferredCandidates,
         headerHeightsDp = headerHeightsDp,
         availableHeightDp = availableHeightDp,
         favoritesHeightDp = favoritesHeightDp,
+        minimumFavoritesHeightDp = minimumFavoritesHeightDp,
+        compactFallback = compactFallback,
     )
     return HomeHeaderState(
         choice = choice,

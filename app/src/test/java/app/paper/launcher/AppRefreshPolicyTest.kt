@@ -1,6 +1,7 @@
 package app.paper.launcher
 
 import app.paper.launcher.core.AppFreshnessPolicy
+import app.paper.launcher.core.AppLoadRetryPolicy
 import app.paper.launcher.core.AppRefreshPolicy
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
@@ -272,6 +273,36 @@ class AppRefreshPolicyTest {
         assertEquals(3L, ticket)
         assertFalse(queue.complete(ticket!!))
         assertFalse(queue.hasPending())
+    }
+}
+
+class AppLoadRetryPolicyTest {
+    @Test
+    fun retriesAReasonableNumberOfTimesWithDelayOnlyWhileResumed() {
+        assertEquals(3, AppLoadRetryPolicy.MAX_ATTEMPTS)
+        assertTrue(AppLoadRetryPolicy.shouldRetryAfterFailure(failedAttempts = 1, activityResumed = true))
+        assertTrue(AppLoadRetryPolicy.shouldRetryAfterFailure(failedAttempts = 2, activityResumed = true))
+        assertFalse(AppLoadRetryPolicy.shouldRetryAfterFailure(failedAttempts = 3, activityResumed = true))
+        assertFalse(AppLoadRetryPolicy.shouldRetryAfterFailure(failedAttempts = 1, activityResumed = false))
+        assertEquals(250L, AppLoadRetryPolicy.retryDelayMs(1))
+        assertEquals(500L, AppLoadRetryPolicy.retryDelayMs(2))
+    }
+
+    @Test
+    fun failedLoadKeepsRequestPendingWithoutCompletingOrDroppingOldRows() {
+        val queue = RefreshQueue()
+        queue.request()
+        val ticket = queue.begin()!!
+        assertTrue(queue.inFlight)
+        // Failure releases the in-flight slot but leaves the ticket pending.
+        queue.release(ticket)
+        assertFalse(queue.inFlight)
+        assertTrue(queue.hasPending())
+        val retryTicket = queue.begin()
+        assertEquals(ticket, retryTicket)
+        assertFalse(queue.complete(retryTicket!!))
+        assertFalse(queue.hasPending())
+        assertFalse(queue.inFlight)
     }
 }
 

@@ -173,7 +173,7 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             TextAction("Done", look) { vm.closeOptions() }
         }
         Spacer(Modifier.height(24.dp))
-        if (DefaultLauncherPolicy.showSetDefaultRow(vm.isDefaultHome)) {
+        if (DefaultLauncherPolicy.showSetDefaultRow(vm.defaultLauncherState)) {
             TextAction("Set as default launcher", look) {
                 val intent = vm.createHomeRoleRequestIntent()
                 if (intent == null) {
@@ -187,7 +187,7 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                 }
             }
             if (DefaultLauncherPolicy.showChooseInHomeSettingsRow(
-                    isDefaultHome = vm.isDefaultHome,
+                    state = vm.defaultLauncherState,
                     chooseHint = vm.showChooseHomeSettings,
                 )
             ) {

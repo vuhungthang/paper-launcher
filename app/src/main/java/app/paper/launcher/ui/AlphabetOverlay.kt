@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.EdgeScrubController
 import app.paper.launcher.core.EdgeStripGeometry
@@ -56,6 +57,7 @@ fun EdgeAlphabetOverlay(
     val view = LocalView.current
     val insets = rememberInsets()
     val layoutDirection = LocalLayoutDirection.current
+    val rtl = layoutDirection == LayoutDirection.Rtl
     val cutout = WindowInsets.displayCutout.asPaddingValues()
     val endInset = maxOf(cutout.calculateEndPadding(layoutDirection), insets.end)
 
@@ -78,6 +80,7 @@ fun EdgeAlphabetOverlay(
             stripHeightPx,
             touchWidthPx,
             endInsetPx,
+            rtl,
         ) {
             EdgeStripGeometry.touchRect(
                 viewWidth = viewWidthPx,
@@ -86,6 +89,7 @@ fun EdgeAlphabetOverlay(
                 stripHeightPx = stripHeightPx,
                 edgeWidthPx = touchWidthPx,
                 endInsetPx = endInsetPx,
+                rtl = rtl,
             )
         }
         val exclusionRect = remember(touchRect) {

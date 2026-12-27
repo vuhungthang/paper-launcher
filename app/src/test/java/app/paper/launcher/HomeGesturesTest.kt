@@ -28,6 +28,34 @@ class HomeGesturesTest {
     fun swipeDetectorIgnoresEdgeZoneAndRequiresUpwardThreshold() {
         assertTrue(HomeGestures.isInEdgeZone(960f, width = 1000, edgeZonePx = 100f))
         assertFalse(HomeGestures.isInEdgeZone(899f, width = 1000, edgeZonePx = 100f))
+        // RTL uses the physical left edge and the real end inset for the same guard.
+        assertTrue(
+            HomeGestures.isInEdgeZone(
+                x = 110f,
+                width = 1000,
+                edgeZonePx = 100f,
+                endInsetPx = 20f,
+                rtl = true,
+            ),
+        )
+        assertFalse(
+            HomeGestures.isInEdgeZone(
+                x = 130f,
+                width = 1000,
+                edgeZonePx = 100f,
+                endInsetPx = 20f,
+                rtl = true,
+            ),
+        )
+        assertFalse(
+            HomeGestures.isInEdgeZone(
+                x = 950f,
+                width = 1000,
+                edgeZonePx = 100f,
+                endInsetPx = 20f,
+                rtl = true,
+            ),
+        )
         assertTrue(HomeGestures.isSwipeUp(-46f, thresholdPx = 46f))
         assertTrue(HomeGestures.isSwipeUp(-100f, thresholdPx = 46f))
         assertFalse(HomeGestures.isSwipeUp(-45f, thresholdPx = 46f))

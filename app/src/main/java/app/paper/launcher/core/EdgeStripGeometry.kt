@@ -21,12 +21,40 @@ object EdgeStripGeometry {
         stripHeightPx: Float,
         edgeWidthPx: Float,
         endInsetPx: Float,
+        rtl: Boolean = false,
     ): PixelRect {
-        val right = (viewWidth - endInsetPx).toInt().coerceIn(0, viewWidth)
-        val left = (right - edgeWidthPx).toInt().coerceIn(0, right)
+        val left: Int
+        val right: Int
+        if (!rtl) {
+            right = (viewWidth - endInsetPx).toInt().coerceIn(0, viewWidth)
+            left = (right - edgeWidthPx).toInt().coerceIn(0, right)
+        } else {
+            left = endInsetPx.toInt().coerceIn(0, viewWidth)
+            right = (left + edgeWidthPx).toInt().coerceIn(left, viewWidth)
+        }
         val top = stripTopPx.toInt().coerceIn(0, viewHeight)
         val bottom = (stripTopPx + stripHeightPx).toInt().coerceIn(top, viewHeight)
         return PixelRect(left = left, top = top, right = right, bottom = bottom)
+    }
+
+    fun edgeZoneContains(
+        x: Float,
+        viewWidth: Int,
+        edgeZonePx: Float,
+        endInsetPx: Float = 0f,
+        rtl: Boolean = false,
+    ): Boolean {
+        if (viewWidth <= 0 || edgeZonePx <= 0f) return false
+        val rect = touchRect(
+            viewWidth = viewWidth,
+            viewHeight = 1,
+            stripTopPx = 0f,
+            stripHeightPx = 1f,
+            edgeWidthPx = edgeZonePx,
+            endInsetPx = endInsetPx,
+            rtl = rtl,
+        )
+        return x >= rect.left && x < rect.right
     }
 
     /**

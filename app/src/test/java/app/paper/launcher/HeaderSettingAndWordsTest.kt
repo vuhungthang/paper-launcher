@@ -208,4 +208,24 @@ class HomeCompactHeaderHeightTest {
             0.001f,
         )
     }
+
+    @Test
+    fun minimumFavoritesHeightReservesOneFullScrollableRow() {
+        assertEquals(
+            8f + 48f + 24f,
+            HomeCompactLayout.minimumFavoritesHeightDp(
+                compact = true,
+                bottomInsetDp = 24f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            12f + 50.3f + 28f + 24f,
+            HomeCompactLayout.minimumFavoritesHeightDp(
+                compact = false,
+                bottomInsetDp = 24f,
+            ),
+            0.001f,
+        )
+    }
 }

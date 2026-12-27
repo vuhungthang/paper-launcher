@@ -15,6 +15,7 @@ import android.os.UserManager
 import android.provider.MediaStore
 import android.provider.Telephony
 import app.paper.launcher.core.DefaultFavorites
+import app.paper.launcher.core.DefaultLauncherState
 import app.paper.launcher.core.LabelSanitizer
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.AppKey
@@ -56,6 +57,19 @@ class LauncherAppsRepository(context: Context) {
     }
 
     fun isDefaultHome(): Boolean = homeRoleState().held
+
+    fun queryDefaultLauncherState(): DefaultLauncherState {
+        val manager = roleManager ?: return DefaultLauncherState.UNKNOWN
+        return runCatching {
+            val available = manager.isRoleAvailable(RoleManager.ROLE_HOME)
+            val held = manager.isRoleHeld(RoleManager.ROLE_HOME)
+            when {
+                !available -> DefaultLauncherState.NOT_DEFAULT
+                held -> DefaultLauncherState.DEFAULT
+                else -> DefaultLauncherState.NOT_DEFAULT
+            }
+        }.getOrDefault(DefaultLauncherState.UNKNOWN)
+    }
 
     fun createHomeRoleRequestIntent(): Intent? {
         val manager = roleManager ?: return null

@@ -5,6 +5,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DecimalStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 interface DatePatternProvider {
     fun bestPattern(locale: Locale, skeleton: String): String
@@ -187,6 +188,29 @@ object HeaderFormatting {
     }
 
     fun digitalReserveSamples(): List<LocalTime> = digitalSamples
+
+    private data class DigitalReserveKey(
+        val localeTag: String,
+        val is24Hour: Boolean,
+        val patterns: DatePatternProvider,
+    )
+
+    private val digitalReserveCache = ConcurrentHashMap<DigitalReserveKey, List<String>>()
+
+    /**
+     * The 24 formatted reserve sample times are identical for every recomposition with
+     * the same language/region, hour format and pattern provider, so cache them.
+     */
+    fun digitalReserveTimes(
+        locale: Locale,
+        is24Hour: Boolean,
+        patterns: DatePatternProvider,
+    ): List<String> {
+        val key = DigitalReserveKey(locale.toLanguageTag(), is24Hour, patterns)
+        return digitalReserveCache.getOrPut(key) {
+            digitalSamples.map { sample -> digitalTime(sample, locale, is24Hour, patterns) }
+        }
+    }
 
     fun shortDate(
         date: LocalDate,
