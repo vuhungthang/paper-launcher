@@ -1,6 +1,5 @@
 package app.paper.launcher.ui
 
-import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -34,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,12 +119,10 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
 
 @Composable
 fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
-    var roleRequestStartedAt by remember { mutableLongStateOf(0L) }
     val roleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val elapsed = (SystemClock.elapsedRealtime() - roleRequestStartedAt).coerceAtLeast(0L)
-        vm.onRoleRequestFinished(result.resultCode, elapsed)
+        vm.onRoleRequestFinished(result.resultCode)
     }
     Column(
         modifier = Modifier
@@ -158,13 +154,19 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                 if (intent == null) {
                     vm.onRoleUnavailable()
                 } else {
-                    roleRequestStartedAt = SystemClock.elapsedRealtime()
                     try {
                         roleLauncher.launch(intent)
                     } catch (_: Throwable) {
                         vm.onRoleUnavailable()
                     }
                 }
+            }
+            if (DefaultLauncherPolicy.showChooseInHomeSettingsRow(
+                    isDefaultHome = vm.isDefaultHome,
+                    chooseHint = vm.showChooseHomeSettings,
+                )
+            ) {
+                TextAction("Choose in Home settings", look) { vm.openHomeSettings() }
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -467,7 +469,7 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                     bottom = 24.dp,
                 ),
             ) {
-                if (vm.pickerAppsReady && filtered.isEmpty()) {
+                if (filtered.isEmpty()) {
                     item {
                         BasicText(
                             text = if (!vm.pickerHasCandidates) "No more apps to add" else "No apps found",
@@ -479,7 +481,7 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                             ),
                         )
                     }
-                } else if (vm.pickerAppsReady) {
+                } else {
                     items(items = filtered, key = { "${it.key}" }) { app ->
                         PickerRow(
                             entry = app,

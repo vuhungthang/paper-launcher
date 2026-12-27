@@ -57,3 +57,25 @@ object FavoritesReconciler {
         return ReconcileResult(visible = visible, hidden = hidden, removed = removed)
     }
 }
+
+object FavoriteMerge {
+    /**
+     * Merges refreshed app labels/system flags by key into the user's current favorite
+     * list without changing its order, keys or edits.
+     */
+    fun mergeByKey(current: List<Favorite>, refreshed: List<Favorite>): List<Favorite> {
+        if (current.isEmpty() || refreshed.isEmpty()) return current
+        val refreshedByKey = refreshed.associateBy { it.key }
+        var changed = false
+        val merged = current.map { favorite ->
+            val fresh = refreshedByKey[favorite.key] ?: return@map favorite
+            if (favorite.label == fresh.label && favorite.isSystemApp == fresh.isSystemApp) {
+                favorite
+            } else {
+                changed = true
+                favorite.copy(label = fresh.label, isSystemApp = fresh.isSystemApp)
+            }
+        }
+        return if (changed) merged else current
+    }
+}

@@ -187,4 +187,34 @@ class AppLoadReducerTest {
         val kept = AppLoadReducer.reduce(input(apps, selectedLetter = 'A'))
         assertEquals('A', kept.selectedLetter)
     }
+
+    @Test
+    fun workProfileUpdateAndSuspendUnsuspendAreDistinctPublishedStates() {
+        val mainApp = app("pkg.a", "Alpha", serial = 0L)
+        val workOld = app("pkg.work", "Work Old", serial = 10L)
+        val base = AppLoadReducer.reduce(
+            input(listOf(mainApp, workOld), initialized = true),
+        )
+        val workUpdated = app("pkg.work", "Work New", serial = 10L)
+        val updated = AppLoadReducer.reduce(
+            input(listOf(mainApp, workUpdated), initialized = true),
+        )
+        assertTrue(base.apps != updated.apps)
+        assertEquals("Work New", updated.apps.first { it.packageName == "pkg.work" }.label)
+
+        val suspendedApp = app("pkg.a", "Alpha", serial = 0L, suspended = true)
+        val suspended = AppLoadReducer.reduce(
+            input(listOf(suspendedApp, workOld), initialized = true),
+        )
+        assertTrue(base.apps != suspended.apps)
+        assertTrue(suspended.apps.first { it.packageName == "pkg.a" }.isSuspended)
+        assertTrue(suspended.suspendedKeys.contains(suspendedApp.key))
+
+        val unsuspended = AppLoadReducer.reduce(
+            input(listOf(app("pkg.a", "Alpha", serial = 0L, suspended = false), workOld), initialized = true),
+        )
+        assertTrue(suspended.apps != unsuspended.apps)
+        assertFalse(unsuspended.apps.first { it.packageName == "pkg.a" }.isSuspended)
+        assertFalse(unsuspended.suspendedKeys.contains(suspendedApp.key))
+    }
 }

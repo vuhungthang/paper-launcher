@@ -1,6 +1,7 @@
 package app.paper.launcher.core
 
 import app.paper.launcher.model.AppEntry
+import app.paper.launcher.model.AppKey
 
 object AppSearch {
     fun searchKey(label: String): String =
@@ -17,5 +18,15 @@ object AppSearch {
         val normalizedQuery = searchKey(query)
         if (normalizedQuery.isEmpty()) return apps
         return apps.filter { it.searchKey.contains(normalizedQuery) }
+    }
+
+    fun pickerCandidates(
+        apps: List<AppEntry>,
+        favoriteKeys: Set<AppKey>,
+        excludeFavorites: Boolean,
+        query: String,
+    ): List<AppEntry> {
+        val candidates = if (excludeFavorites) apps.filter { it.key !in favoriteKeys } else apps
+        return filter(candidates, query)
     }
 }

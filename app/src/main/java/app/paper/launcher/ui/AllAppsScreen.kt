@@ -128,12 +128,10 @@ fun AllAppsScreen(
             if (listGapDp > 0f) {
                 Spacer(Modifier.height(listGapDp.dp))
             }
-            val fadeActive = plan.topFadeDp > 0f ||
-                plan.bottomFadeDp > 0f ||
-                softPeek ||
-                plan.bottomSafeInsetDp > 0f
-            val fadeModifier = if (fadeActive) {
-                Modifier
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithCache {
                         val listHeightDp = if (this.density > 0f) size.height / this.density else 0f
@@ -159,15 +157,7 @@ fun AllAppsScreen(
                                 drawRect(brush = mask, blendMode = BlendMode.DstIn)
                             }
                         }
-                    }
-            } else {
-                Modifier
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(fadeModifier),
+                    },
             ) {
                 if (sections.isEmpty()) {
                     BasicText(

@@ -1,6 +1,6 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.util.Properties
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -15,39 +15,91 @@ data class ReleaseSigning(
     val keyPassword: String,
 )
 
-fun loadReleaseSigning(): ReleaseSigning? {
-    val raw = (project.findProperty("paperSigningProperties") as String?)
-        ?.takeIf { it.isNotBlank() }
-        ?: System.getenv("PAPER_SIGNING_PROPERTIES")?.takeIf { it.isNotBlank() }
-        ?: return null
+data class SigningResolution(
+    val signing: ReleaseSigning?,
+    val error: String?,
+)
+
+fun resolveReleaseSigning(): SigningResolution {
+    val propertyConfigured = project.hasProperty("paperSigningProperties")
+    val propertyValue = if (propertyConfigured) {
+        project.findProperty("paperSigningProperties")?.toString()
+    } else {
+        null
+    }
+    val envValue = System.getenv("PAPER_SIGNING_PROPERTIES")
+    val raw = when {
+        propertyConfigured -> propertyValue.orEmpty()
+        envValue != null -> envValue
+        else -> return SigningResolution(null, null)
+    }
+    val sourceName = if (propertyConfigured) {
+        "Gradle property paperSigningProperties"
+    } else {
+        "environment variable PAPER_SIGNING_PROPERTIES"
+    }
     val file = File(raw).let { if (it.isAbsolute) it else rootProject.file(raw) }
-    if (!file.isFile) return null
-    val root = rootProject.projectDir.canonicalFile.toPath()
-    val candidate = file.canonicalFile.toPath()
-    if (candidate.startsWith(root)) {
-        throw GradleException("paperSigningProperties must point at a file outside the repository: $raw")
+    if (!file.isFile) {
+        return SigningResolution(
+            null,
+            "Release signing properties file named by $sourceName is missing.",
+        )
     }
-    val properties = Properties()
-    file.inputStream().use { properties.load(it) }
-    val storeFileRaw = properties.getProperty("storeFile")?.trim().orEmpty()
-    val storePassword = properties.getProperty("storePassword")?.trim().orEmpty()
-    val keyAlias = properties.getProperty("keyAlias")?.trim().orEmpty()
-    val keyPassword = properties.getProperty("keyPassword")?.trim().orEmpty()
-    if (storeFileRaw.isEmpty() || storePassword.isEmpty() || keyAlias.isEmpty() || keyPassword.isEmpty()) {
-        return null
+    return try {
+        val root = rootProject.projectDir.canonicalFile.toPath()
+        if (file.canonicalFile.toPath().startsWith(root)) {
+            return SigningResolution(
+                null,
+                "Release signing properties file named by $sourceName must be outside the repository.",
+            )
+        }
+        val properties = Properties()
+        file.inputStream().use { properties.load(it) }
+        val storeFileRaw = properties.getProperty("storeFile")?.trim().orEmpty()
+        val storePassword = properties.getProperty("storePassword")?.trim().orEmpty()
+        val keyAlias = properties.getProperty("keyAlias")?.trim().orEmpty()
+        val keyPassword = properties.getProperty("keyPassword")?.trim().orEmpty()
+        val missingFields = ArrayList<String>()
+        if (storeFileRaw.isEmpty()) missingFields.add("storeFile")
+        if (storePassword.isEmpty()) missingFields.add("storePassword")
+        if (keyAlias.isEmpty()) missingFields.add("keyAlias")
+        if (keyPassword.isEmpty()) missingFields.add("keyPassword")
+        if (missingFields.isNotEmpty()) {
+            return SigningResolution(
+                null,
+                "Release signing properties file named by $sourceName is missing field(s): " +
+                    missingFields.joinToString(", ") + ".",
+            )
+        }
+        val storeFile = File(storeFileRaw).let {
+            if (it.isAbsolute) it else File(file.parentFile, storeFileRaw)
+        }
+        if (!storeFile.isFile) {
+            return SigningResolution(
+                null,
+                "Release signing keystore (storeFile) named by $sourceName is missing.",
+            )
+        }
+        SigningResolution(
+            signing = ReleaseSigning(
+                storeFile = storeFile,
+                storePassword = storePassword,
+                keyAlias = keyAlias,
+                keyPassword = keyPassword,
+            ),
+            error = null,
+        )
+    } catch (_: Exception) {
+        SigningResolution(
+            null,
+            "Release signing properties file named by $sourceName could not be read.",
+        )
     }
-    val storeFile = File(storeFileRaw).let {
-        if (it.isAbsolute) it else File(file.parentFile, storeFileRaw)
-    }
-    return ReleaseSigning(
-        storeFile = storeFile,
-        storePassword = storePassword,
-        keyAlias = keyAlias,
-        keyPassword = keyPassword,
-    )
 }
 
-val releaseSigning = loadReleaseSigning()
+val signingResolution = resolveReleaseSigning()
+val releaseSigning = signingResolution.signing
+val signingProblem = signingResolution.error
 
 android {
     namespace = "app.paper.launcher"
@@ -93,6 +145,16 @@ android {
 
     buildFeatures {
         compose = true
+    }
+}
+
+tasks.matching {
+    it.name == "packageRelease" ||
+        it.name == "bundleRelease" ||
+        it.name == "packageReleaseBundle"
+}.configureEach {
+    doFirst {
+        signingProblem?.let { message -> throw GradleException(message) }
     }
 }
 

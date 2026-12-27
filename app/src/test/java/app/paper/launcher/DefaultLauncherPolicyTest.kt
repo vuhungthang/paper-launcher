@@ -21,7 +21,6 @@ class DefaultLauncherPolicyTest {
             RoleRequestOutcome.GRANTED,
             DefaultLauncherPolicy.classifyRequestResult(
                 resultCode = DefaultLauncherPolicy.RESULT_OK,
-                elapsedMs = 10L,
                 roleHeld = false,
             ),
         )
@@ -29,53 +28,64 @@ class DefaultLauncherPolicyTest {
             RoleRequestOutcome.GRANTED,
             DefaultLauncherPolicy.classifyRequestResult(
                 resultCode = 0,
-                elapsedMs = 20L,
                 roleHeld = true,
+            ),
+        )
+        assertEquals(
+            RoleRequestOutcome.CANCELLED,
+            DefaultLauncherPolicy.classifyRequestResult(
+                resultCode = 0,
+                roleHeld = false,
+            ),
+        )
+        assertFalse(DefaultLauncherPolicy.needsSettingsFallback(RoleRequestOutcome.GRANTED))
+        assertFalse(DefaultLauncherPolicy.needsSettingsFallback(RoleRequestOutcome.CANCELLED))
+    }
+
+    @Test
+    fun cancelledResultShowsChooseInHomeSettingsOnlyWhileNotDefault() {
+        val cancelled = RoleRequestOutcome.CANCELLED
+        assertTrue(
+            DefaultLauncherPolicy.chooseHintAfterRoleResult(
+                current = false,
+                roleHeld = false,
+                outcome = cancelled,
+            ),
+        )
+        // Cancelled result after the role actually became held clears rather than shows it.
+        assertFalse(
+            DefaultLauncherPolicy.chooseHintAfterRoleResult(
+                current = false,
+                roleHeld = true,
+                outcome = cancelled,
+            ),
+        )
+        // State survives recreation/observed resumes until Paper becomes default.
+        assertTrue(DefaultLauncherPolicy.chooseHintAfterRoleObserved(current = true, roleHeld = false))
+        assertFalse(DefaultLauncherPolicy.chooseHintAfterRoleObserved(current = true, roleHeld = true))
+        assertTrue(
+            DefaultLauncherPolicy.showChooseInHomeSettingsRow(
+                isDefaultHome = false,
+                chooseHint = true,
+            ),
+        )
+        assertFalse(
+            DefaultLauncherPolicy.showChooseInHomeSettingsRow(
+                isDefaultHome = true,
+                chooseHint = true,
+            ),
+        )
+        assertFalse(
+            DefaultLauncherPolicy.showChooseInHomeSettingsRow(
+                isDefaultHome = false,
+                chooseHint = false,
             ),
         )
     }
 
     @Test
-    fun firstBackOrOutsideCancelIsDistinctFromSuppressedDialog() {
-        // A normal cancel after the dialog was shown must stay in options.
-        val userCancel = DefaultLauncherPolicy.classifyRequestResult(
-            resultCode = 0,
-            elapsedMs = DefaultLauncherPolicy.SUPPRESSED_MAX_ELAPSED_MS,
-            roleHeld = false,
-        )
-        assertEquals(RoleRequestOutcome.CANCELLED_BY_USER, userCancel)
-        assertFalse(DefaultLauncherPolicy.needsSettingsFallback(userCancel))
-
-        val slowCancel = DefaultLauncherPolicy.classifyRequestResult(
-            resultCode = 0,
-            elapsedMs = 1500L,
-            roleHeld = false,
-        )
-        assertEquals(RoleRequestOutcome.CANCELLED_BY_USER, slowCancel)
-        assertFalse(DefaultLauncherPolicy.needsSettingsFallback(slowCancel))
-
-        // A suppressed role dialog returns canceled almost immediately.
-        val suppressed = DefaultLauncherPolicy.classifyRequestResult(
-            resultCode = 0,
-            elapsedMs = DefaultLauncherPolicy.SUPPRESSED_MAX_ELAPSED_MS - 1L,
-            roleHeld = false,
-        )
-        assertEquals(RoleRequestOutcome.DIALOG_NOT_SHOWN, suppressed)
-        assertTrue(DefaultLauncherPolicy.needsSettingsFallback(suppressed))
-
-        val instant = DefaultLauncherPolicy.classifyRequestResult(
-            resultCode = 0,
-            elapsedMs = 0L,
-            roleHeld = false,
-        )
-        assertEquals(RoleRequestOutcome.DIALOG_NOT_SHOWN, instant)
-        assertTrue(DefaultLauncherPolicy.needsSettingsFallback(instant))
-    }
-
-    @Test
-    fun unavailableRoleFallsBackToSettingsAndMessage() {
+    fun unavailableRoleFallsBackAutomaticallyInOrderWithQuietMessage() {
         assertTrue(DefaultLauncherPolicy.needsSettingsFallback(RoleRequestOutcome.ROLE_UNAVAILABLE))
-        assertFalse(DefaultLauncherPolicy.needsSettingsFallback(RoleRequestOutcome.GRANTED))
         assertEquals(
             listOf(
                 DefaultLauncherFallbackTarget.HOME_SETTINGS,

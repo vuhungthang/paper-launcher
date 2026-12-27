@@ -24,6 +24,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.paper.launcher.core.AllAppsGrouping
 import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppFreshnessPolicy
 import app.paper.launcher.core.AppListGrouping
 import app.paper.launcher.core.AppLoadInput
 import app.paper.launcher.core.AppLoadReducer
@@ -36,6 +37,7 @@ import app.paper.launcher.core.DefaultFavorites
 import app.paper.launcher.core.DefaultLauncherFallbackTarget
 import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
+import app.paper.launcher.core.FavoriteMerge
 import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.core.FavoritesDefaultsPolicy
 import app.paper.launcher.core.FavoritesFeedback
@@ -86,16 +88,12 @@ private data class StartupInfo(
     val mainUserSerial: Long,
     val animatorScale: Float,
     val roleHeld: Boolean,
+    val chooseHomeSettingsHint: Boolean,
 )
 
 private data class LoadedOutcome(
     val state: AppLoadState,
     val observation: RefreshObservation,
-)
-
-private data class PickerComputation(
-    val apps: List<AppEntry>,
-    val hasCandidates: Boolean,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -152,11 +150,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         private set
     var isDefaultHome by mutableStateOf(false)
         private set
+    var showChooseHomeSettings by mutableStateOf(false)
+        private set
     var groupedApps by mutableStateOf(AppListGrouping.EMPTY)
         private set
     var pickerApps by mutableStateOf<List<AppEntry>>(emptyList())
-        private set
-    var pickerAppsReady by mutableStateOf(false)
         private set
     var pickerHasCandidates by mutableStateOf(true)
         private set
@@ -176,14 +174,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var resumeCheckJob: Job? = null
     private var roleRefreshJob: Job? = null
     private var roleResultJob: Job? = null
-    private var visibleJob: Job? = null
-    private var visibleGeneration = 0L
-    private var groupingJob: Job? = null
-    private var groupingGeneration = 0L
+    private var chooseHintPersistJob: Job? = null
+    private var settledCheckJob: Job? = null
+    private var lastFullCheckElapsedRealtimeMs: Long? = null
     private var fullGrouping: AppListGrouping = AppListGrouping.EMPTY
-    private var fullGroupingApps: List<AppEntry>? = null
-    private var pickerJob: Job? = null
-    private var pickerGeneration = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var messageJob: Job? = null
@@ -262,7 +256,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 initialized = true
             }
         }
-        visibleFavorites = favorites.take(FavoriteListOps.MAX_VISIBLE)
+        refreshVisibleFromApps()
         if (mutated) {
             if (favoritesWriteBlocked || favoritesStoreUnavailable) {
                 showStorageUnavailableWarning()
@@ -287,7 +281,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             }.getOrDefault(1f)
             val roleHeld = repo.isDefaultHome()
-            StartupInfo(storedStyle, storedClock, storedCalendar, serial, scale, roleHeld)
+            val chooseHint = runCatching { prefs.getBoolean(KEY_CHOOSE_HOME_SETTINGS, false) }.getOrDefault(false)
+            StartupInfo(storedStyle, storedClock, storedCalendar, serial, scale, roleHeld, chooseHint)
         }
         if (style != startup.style) style = startup.style
         if (clockStyle != startup.clock) clockStyle = startup.clock
@@ -296,6 +291,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val motionReduced = Motion.effectiveDuration(startup.animatorScale) == 0
         if (reduceMotion != motionReduced) reduceMotion = motionReduced
         if (isDefaultHome != startup.roleHeld) isDefaultHome = startup.roleHeld
+        applyChooseHomeSettingsHint(
+            DefaultLauncherPolicy.chooseHintAfterRoleObserved(
+                current = startup.chooseHomeSettingsHint,
+                roleHeld = startup.roleHeld,
+            ),
+            forcePersist = startup.chooseHomeSettingsHint && startup.roleHeld,
+        )
         refreshApps()
     }
 
@@ -402,6 +404,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun onActivityPaused() {
         if (activityResumed) activityResumed = false
+        settledCheckJob?.cancel()
+        settledCheckJob = null
+        resumeCheckJob?.cancel()
+        resumeCheckJob = null
     }
 
     private fun refreshRoleState() {
@@ -409,6 +415,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         roleRefreshJob = viewModelScope.launch {
             val held = withContext(Dispatchers.IO) { repo.isDefaultHome() }
             if (isDefaultHome != held) isDefaultHome = held
+            applyChooseHomeSettingsHint(
+                DefaultLauncherPolicy.chooseHintAfterRoleObserved(
+                    current = showChooseHomeSettings,
+                    roleHeld = held,
+                ),
+            )
         }
     }
 
@@ -424,6 +436,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val current = withContext(Dispatchers.IO) {
                 runCatching { readObservation(previous?.packageSequence) }.getOrNull()
             }
+            if (!activityResumed) return@launch
             val signals = AppRefreshPolicy.diffObservation(previous, current)
             val active = refreshLoopJob?.isActive == true || refreshQueue.inFlight
             if (AppRefreshPolicy.shouldRefreshOnResume(
@@ -434,7 +447,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 )
             ) {
                 requestAppsRefresh(0L)
+                return@launch
             }
+            val hasOtherProfiles = AppFreshnessPolicy.hasOtherProfiles(current)
+            if (AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                    activityResumed = activityResumed,
+                    changedPackagesReportedNoChange = signals.packagesChanged == false,
+                    hasOtherProfiles = hasOtherProfiles,
+                    nowElapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                    lastFullCheckElapsedRealtimeMs = lastFullCheckElapsedRealtimeMs,
+                )
+            ) {
+                scheduleSettledFullCheck(hasOtherProfiles)
+            }
+        }
+    }
+
+    private fun scheduleSettledFullCheck(hasOtherProfiles: Boolean) {
+        settledCheckJob?.cancel()
+        settledCheckJob = viewModelScope.launch {
+            delay(AppFreshnessPolicy.SETTLED_DELAY_MS)
+            if (!activityResumed) return@launch
+            val now = SystemClock.elapsedRealtime()
+            if (!AppFreshnessPolicy.shouldRunSettledFullCheck(
+                    hasOtherProfiles = hasOtherProfiles,
+                    nowElapsedRealtimeMs = now,
+                    lastFullCheckElapsedRealtimeMs = lastFullCheckElapsedRealtimeMs,
+                )
+            ) {
+                return@launch
+            }
+            lastFullCheckElapsedRealtimeMs = now
+            requestAppsRefresh(0L)
         }
     }
 
@@ -467,7 +511,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 favoritesWriteBlocked = false
                 if (favorites != outcome.data.favorites) favorites = outcome.data.favorites
                 if (initialized != outcome.data.initialized) initialized = outcome.data.initialized
-                recomputeVisible()
+                refreshVisibleFromApps()
                 seedDefaultsIfNeeded()
             }
         }
@@ -477,38 +521,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val readable = !favoritesWriteBlocked && !favoritesStoreUnavailable
         if (!FavoritesDefaultsPolicy.shouldCreateDefaults(initialized, readable, appsLoaded)) return
         val appsSnapshot = apps
-        val mapSnapshot = appsByKey
-        val suspendedSnapshot = suspendedAppKeys
         val favoritesSnapshot = favorites
         val mainSerial = mainUserSerial
-        val computed = withContext(Dispatchers.IO) {
+        val defaults = withContext(Dispatchers.IO) {
             runCatching {
                 val hints = runCatching { repo.resolveDefaultHints() }.getOrDefault(emptyMap())
-                val defaults = DefaultFavorites.pick(
+                DefaultFavorites.pick(
                     apps = appsSnapshot,
                     mainUserSerial = mainSerial,
                     ownPackage = app.packageName,
                     preferredPackages = hints,
                 )
-                val visible = FavoritesReconciler.reconcile(
-                    favorites = defaults,
-                    apps = emptyList(),
-                    appsByKey = mapSnapshot,
-                    suspendedKeys = suspendedSnapshot,
-                ).visible
-                defaults to visible
             }.getOrNull()
         } ?: return
         val stillReadable = !favoritesWriteBlocked && !favoritesStoreUnavailable
         if (!FavoritesDefaultsPolicy.shouldCreateDefaults(initialized, stillReadable, appsLoaded)) return
         if (apps !== appsSnapshot || favorites != favoritesSnapshot) return
-        val defaults = computed.first
-        val visible = computed.second
         if (favorites != defaults) favorites = defaults
         if (!initialized) initialized = true
-        visibleJob?.cancel()
-        visibleGeneration++
-        if (visibleFavorites != visible) visibleFavorites = visible
+        refreshVisibleFromApps()
         persistFavorites(defaults, true)
     }
 
@@ -556,10 +587,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val canAutoWriteSnapshot = !favoritesWriteBlocked && !favoritesStoreUnavailable
         val needHints = !initializedSnapshot && !favoritesWriteBlocked
         val querySnapshot = query
-        val previousSequence = lastObservation?.packageSequence
         val outcome = withContext(Dispatchers.IO) {
             runCatching {
-                val observation = readObservation(previousSequence)
+                val observation = readObservation(null)
                 val loaded = repo.loadApps()
                 val sorted = AppAlphabet.sortPrepared(loaded.apps)
                 val suspendedByFavoriteCheck = HashSet<AppKey>()
@@ -591,7 +621,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             favoritesSnapshot = favoritesSnapshot,
             initializedSnapshot = initializedSnapshot,
             canAutoWriteSnapshot = canAutoWriteSnapshot,
-            querySnapshot = querySnapshot,
         )
     }
 
@@ -600,7 +629,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         favoritesSnapshot: List<Favorite>,
         initializedSnapshot: Boolean,
         canAutoWriteSnapshot: Boolean,
-        querySnapshot: String,
     ) {
         val state = outcome.state
         if (apps != state.apps) apps = state.apps
@@ -608,19 +636,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (mainUserSerial != state.mainUserSerial) mainUserSerial = state.mainUserSerial
         if (!appsLoaded) appsLoaded = true
         if (alphabetLetters != state.alphabetLetters) alphabetLetters = state.alphabetLetters
-        if (selectedLetter != state.selectedLetter) selectedLetter = state.selectedLetter
+        val resolvedSelected = AppLoadReducer.resolveSelectedLetter(selectedLetter, alphabetLetters)
+        if (selectedLetter != resolvedSelected) selectedLetter = resolvedSelected
         if (suspendedAppKeys != state.suspendedKeys) suspendedAppKeys = state.suspendedKeys
         lastObservation = outcome.observation
         fullGrouping = state.fullGrouping
-        fullGroupingApps = apps
+        lastFullCheckElapsedRealtimeMs = SystemClock.elapsedRealtime()
 
         val currentCanAutoWrite = !favoritesWriteBlocked && !favoritesStoreUnavailable
         val favoritesStable = favorites == favoritesSnapshot &&
             initialized == initializedSnapshot &&
             currentCanAutoWrite == canAutoWriteSnapshot
         if (favoritesStable) {
-            visibleJob?.cancel()
-            visibleGeneration++
             if (favorites != state.favorites) favorites = state.favorites
             if (visibleFavorites != state.visibleFavorites) visibleFavorites = state.visibleFavorites
             if (initialized != state.initialized) initialized = state.initialized
@@ -628,43 +655,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 persistFavorites(state.favorites, state.initialized)
             }
         } else {
-            recomputeVisible()
+            val currentFavorites = favorites
+            val merged = FavoriteMerge.mergeByKey(currentFavorites, state.favorites)
+            if (merged != currentFavorites) {
+                favorites = merged
+                if (!favoritesWriteBlocked && !favoritesStoreUnavailable) {
+                    persistFavorites(merged, initialized)
+                }
+            }
+            refreshVisibleFromApps()
         }
-        applyGrouping(state, querySnapshot)
-        if (picker != null) recomputePicker()
+        recomputeGroupingSync()
+        if (picker != null) recomputePickerSync()
     }
 
-    private fun applyGrouping(state: AppLoadState, querySnapshot: String) {
-        if (query == querySnapshot) {
-            groupingJob?.cancel()
-            if (groupedApps != state.grouping) groupedApps = state.grouping
-        } else {
-            recomputeGrouping()
+    private fun recomputeGroupingSync() {
+        val grouping = when {
+            !appsLoaded -> AppListGrouping.EMPTY
+            query.isBlank() -> fullGrouping
+            else -> AllAppsGrouping.build(apps, query)
         }
-    }
-
-    private fun recomputeGrouping() {
-        val appsSnapshot = apps
-        val querySnapshot = query
-        val generation = ++groupingGeneration
-        groupingJob?.cancel()
-        if (!appsLoaded) return
-        if (querySnapshot.isBlank() && fullGroupingApps === appsSnapshot) {
-            if (groupedApps != fullGrouping) groupedApps = fullGrouping
-            return
-        }
-        groupingJob = viewModelScope.launch {
-            val grouping = withContext(Dispatchers.Default) {
-                AllAppsGrouping.build(appsSnapshot, querySnapshot)
-            }
-            if (generation == groupingGeneration &&
-                query == querySnapshot &&
-                apps === appsSnapshot &&
-                groupedApps != grouping
-            ) {
-                groupedApps = grouping
-            }
-        }
+        if (groupedApps != grouping) groupedApps = grouping
     }
 
     private fun persistFavorites(list: List<Favorite>, initializedFlag: Boolean) {
@@ -695,8 +706,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (newList == favorites) return false
         favorites = newList
         if (!initialized) initialized = true
-        recomputeVisible()
-        if (picker != null) recomputePicker()
+        refreshVisibleFromApps()
+        if (picker != null) recomputePickerSync()
         if (favoritesWriteBlocked || favoritesStoreUnavailable) {
             showStorageUnavailableWarning()
             return false
@@ -711,30 +722,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun recomputeVisible() {
-        val generation = ++visibleGeneration
-        visibleJob?.cancel()
-        val favSnapshot = favorites
-        if (!appsLoaded) {
-            val result = favSnapshot.take(FavoriteListOps.MAX_VISIBLE)
-            if (visibleFavorites != result) visibleFavorites = result
-            return
+    private fun refreshVisibleFromApps() {
+        val visible = if (!appsLoaded) {
+            favorites.take(FavoriteListOps.MAX_VISIBLE)
+        } else {
+            FavoritesReconciler.reconcile(
+                favorites = favorites,
+                apps = emptyList(),
+                appsByKey = appsByKey,
+                suspendedKeys = suspendedAppKeys,
+            ).visible
         }
-        val mapSnapshot = appsByKey
-        val suspendedSnapshot = suspendedAppKeys
-        visibleJob = viewModelScope.launch {
-            val result = withContext(Dispatchers.Default) {
-                FavoritesReconciler.reconcile(
-                    favorites = favSnapshot,
-                    apps = emptyList(),
-                    appsByKey = mapSnapshot,
-                    suspendedKeys = suspendedSnapshot,
-                ).visible
-            }
-            if (generation == visibleGeneration && visibleFavorites != result) {
-                visibleFavorites = result
-            }
-        }
+        if (visibleFavorites != visible) visibleFavorites = visible
     }
 
     fun isFavorite(key: AppKey): Boolean = favorites.any { it.key == key }
@@ -770,25 +769,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun goHome() {
         lastHeaderTapNavigationUptimeMs = null
         if (screen != LauncherScreen.HOME) screen = LauncherScreen.HOME
-        if (query.isNotEmpty()) {
-            query = ""
-            recomputeGrouping()
-        }
+        if (query.isNotEmpty()) query = ""
+        recomputeGroupingSync()
         if (alphabetVisible) alphabetVisible = false
         if (menuTarget != null) menuTarget = null
         if (showOptions) showOptions = false
-        if (picker != null || pickerQuery.isNotEmpty() || pickerJob?.isActive == true) closePicker()
+        if (picker != null || pickerQuery.isNotEmpty()) closePicker()
         if (scrollRequest != null) scrollRequest = null
     }
 
     fun openAllApps() {
         lastHeaderTapNavigationUptimeMs = null
-        val hadQuery = query.isNotEmpty()
-        if (hadQuery) query = ""
+        if (query.isNotEmpty()) query = ""
         if (screen != LauncherScreen.ALL_APPS) screen = LauncherScreen.ALL_APPS
         if (alphabetVisible) alphabetVisible = false
+        recomputeGroupingSync()
         scrollRequest = ScrollRequest(letter = null, top = true, nonce = ++scrollNonce)
-        if (hadQuery) recomputeGrouping()
     }
 
     fun openAllAppsFromHeaderTap() {
@@ -816,16 +812,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun updateQuery(value: String) {
         if (query == value) return
         query = value
-        recomputeGrouping()
+        recomputeGroupingSync()
     }
 
     fun beginAlphabet(letter: Char) {
         if (screen != LauncherScreen.ALL_APPS) {
             screen = LauncherScreen.ALL_APPS
-            if (query.isNotEmpty()) {
-                query = ""
-                recomputeGrouping()
-            }
+            if (query.isNotEmpty()) query = ""
+            recomputeGroupingSync()
         }
         if (!alphabetVisible) alphabetVisible = true
         if (selectedLetter != letter) selectedLetter = letter
@@ -866,60 +860,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openPicker(request: PickerRequest) {
         if (picker != request) picker = request
         if (pickerQuery.isNotEmpty()) pickerQuery = ""
-        if (pickerAppsReady) pickerAppsReady = false
-        recomputePicker()
+        recomputePickerSync()
     }
 
     fun closePicker() {
         if (picker != null) picker = null
         if (pickerQuery.isNotEmpty()) pickerQuery = ""
-        cancelPickerWork()
     }
 
     fun updatePickerQuery(value: String) {
         if (pickerQuery == value) return
         pickerQuery = value
-        recomputePicker()
+        recomputePickerSync()
     }
 
-    private fun cancelPickerWork() {
-        pickerGeneration++
-        pickerJob?.cancel()
-        if (pickerAppsReady) pickerAppsReady = false
-    }
-
-    private fun recomputePicker() {
-        val request = picker
-        val generation = ++pickerGeneration
-        pickerJob?.cancel()
-        if (request == null) return
-        val appsSnapshot = apps
-        val favoritesSnapshot = favorites
-        val querySnapshot = pickerQuery
-        pickerJob = viewModelScope.launch {
-            val computation = withContext(Dispatchers.Default) {
-                val candidates = if (request is PickerRequest.Add) {
-                    val favoriteKeys = favoritesSnapshot.map { it.key }.toHashSet()
-                    appsSnapshot.filter { it.key !in favoriteKeys }
-                } else {
-                    appsSnapshot
-                }
-                PickerComputation(
-                    apps = AppSearch.filter(candidates, querySnapshot),
-                    hasCandidates = candidates.isNotEmpty(),
-                )
-            }
-            if (generation == pickerGeneration &&
-                picker == request &&
-                pickerQuery == querySnapshot
-            ) {
-                if (pickerApps != computation.apps) pickerApps = computation.apps
-                if (pickerHasCandidates != computation.hasCandidates) {
-                    pickerHasCandidates = computation.hasCandidates
-                }
-                if (!pickerAppsReady) pickerAppsReady = true
-            }
+    private fun recomputePickerSync() {
+        val request = picker ?: return
+        val excludeFavorites = request is PickerRequest.Add
+        val favoriteKeys = if (excludeFavorites) favorites.map { it.key }.toHashSet() else emptySet<AppKey>()
+        val filtered = AppSearch.pickerCandidates(
+            apps = apps,
+            favoriteKeys = favoriteKeys,
+            excludeFavorites = excludeFavorites,
+            query = pickerQuery,
+        )
+        if (pickerApps != filtered) pickerApps = filtered
+        val hasCandidates = if (excludeFavorites) {
+            apps.any { it.key !in favoriteKeys }
+        } else {
+            apps.isNotEmpty()
         }
+        if (pickerHasCandidates != hasCandidates) pickerHasCandidates = hasCandidates
     }
 
     fun chooseForPicker(entry: AppEntry) {
@@ -1044,18 +1015,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun createHomeRoleRequestIntent(): Intent? = repo.createHomeRoleRequestIntent()
 
-    fun onRoleRequestFinished(resultCode: Int, elapsedMs: Long) {
+    fun onRoleRequestFinished(resultCode: Int) {
         roleResultJob?.cancel()
         roleResultJob = viewModelScope.launch {
             val held = withContext(Dispatchers.IO) { repo.isDefaultHome() }
             if (isDefaultHome != held) isDefaultHome = held
-            val outcome = DefaultLauncherPolicy.classifyRequestResult(
-                resultCode = resultCode,
-                elapsedMs = elapsedMs,
-                roleHeld = held,
+            val outcome = DefaultLauncherPolicy.classifyRequestResult(resultCode, held)
+            applyChooseHomeSettingsHint(
+                DefaultLauncherPolicy.chooseHintAfterRoleResult(
+                    current = showChooseHomeSettings,
+                    roleHeld = held,
+                    outcome = outcome,
+                ),
             )
             if (DefaultLauncherPolicy.needsSettingsFallback(outcome)) {
                 openDefaultLauncherFallback()
+            }
+        }
+    }
+
+    private fun applyChooseHomeSettingsHint(value: Boolean, forcePersist: Boolean = false) {
+        val changed = showChooseHomeSettings != value
+        if (changed) showChooseHomeSettings = value
+        if (changed || forcePersist) {
+            val previous = chooseHintPersistJob
+            chooseHintPersistJob = viewModelScope.launch(Dispatchers.IO) {
+                runCatching { previous?.join() }
+                runCatching {
+                    preferences().edit().putBoolean(KEY_CHOOSE_HOME_SETTINGS, value).commit()
+                }
             }
         }
     }
@@ -1122,6 +1110,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         const val KEY_STYLE = "style"
         const val KEY_CLOCK = "clock"
         const val KEY_CALENDAR = "calendar"
+        const val KEY_CHOOSE_HOME_SETTINGS = "choose_home_settings"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
     }
 }

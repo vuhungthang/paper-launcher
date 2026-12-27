@@ -57,15 +57,14 @@ data class AppLoadState(
 )
 
 object AppLoadReducer {
+    fun resolveSelectedLetter(selected: Char, alphabetLetters: List<Char>): Char =
+        if (selected in alphabetLetters) selected else alphabetLetters.firstOrNull() ?: 'A'
+
     fun reduce(input: AppLoadInput): AppLoadState {
         val apps = input.sortedApps
         val appsByKey = apps.associateBy { it.key }
         val alphabetLetters = AppAlphabet.stripLetters(apps)
-        val selectedLetter = if (input.selectedLetter in alphabetLetters) {
-            input.selectedLetter
-        } else {
-            alphabetLetters.firstOrNull() ?: 'A'
-        }
+        val selectedLetter = resolveSelectedLetter(input.selectedLetter, alphabetLetters)
 
         var stored = input.favorites
         var initialized = input.initialized

@@ -81,3 +81,38 @@ class RefreshQueue {
         return requests > ticket
     }
 }
+
+object AppFreshnessPolicy {
+    const val SETTLED_DELAY_MS = 1500L
+    const val SINGLE_PROFILE_INTERVAL_MS = 10 * 60 * 1000L
+
+    fun hasOtherProfiles(observation: RefreshObservation?): Boolean =
+        (observation?.profileStates?.size ?: 0) > 1
+
+    fun shouldScheduleSettledFullCheck(
+        activityResumed: Boolean,
+        changedPackagesReportedNoChange: Boolean,
+        hasOtherProfiles: Boolean,
+        nowElapsedRealtimeMs: Long,
+        lastFullCheckElapsedRealtimeMs: Long?,
+    ): Boolean {
+        if (!activityResumed || !changedPackagesReportedNoChange) return false
+        if (hasOtherProfiles) return true
+        return intervalElapsed(nowElapsedRealtimeMs, lastFullCheckElapsedRealtimeMs)
+    }
+
+    fun shouldRunSettledFullCheck(
+        hasOtherProfiles: Boolean,
+        nowElapsedRealtimeMs: Long,
+        lastFullCheckElapsedRealtimeMs: Long?,
+    ): Boolean {
+        if (hasOtherProfiles) return true
+        return intervalElapsed(nowElapsedRealtimeMs, lastFullCheckElapsedRealtimeMs)
+    }
+
+    private fun intervalElapsed(nowMs: Long, lastMs: Long?): Boolean {
+        if (lastMs == null) return true
+        val elapsed = nowMs - lastMs
+        return elapsed < 0L || elapsed >= SINGLE_PROFILE_INTERVAL_MS
+    }
+}

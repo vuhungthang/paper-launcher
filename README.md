@@ -47,10 +47,15 @@ keyPassword=...
 
 A relative `storeFile` is resolved from the properties file's directory; a relative
 properties-file path is resolved from the repository root (so it works from any working
-directory). When no file is named (or the file is absent/incomplete), the build still
-succeeds and produces an **unsigned** `app/build/outputs/apk/release/app-release-unsigned.apk`
-— never a debug-signed release. Put signing files and keystores outside the repository and
-never commit them.
+directory). Only when **neither** the `paperSigningProperties` Gradle property **nor**
+`PAPER_SIGNING_PROPERTIES` is set does the build produce an unsigned
+`app/build/outputs/apk/release/app-release-unsigned.apk` — never a debug-signed release.
+If either is set but the properties file is missing, a required field (`storeFile`,
+`storePassword`, `keyAlias`, `keyPassword`) is missing, or the keystore (`storeFile`) is
+missing, release packaging tasks (`packageRelease`/`bundleRelease`/`assembleRelease`) fail
+with a clear message naming the missing item and never printing a value; `test` and
+`lint` still configure and run. Put signing files and keystores outside the repository
+and never commit them.
 
 The Gradle wrapper (Gradle 8.11.1) was copied from a local `hex-viet/android` project
 (wrapper files only — no `gradle.properties`, signing or keys). The distribution URL and
@@ -85,16 +90,17 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
 2. Long-press empty space on the home screen to open the options panel.
 3. When Paper is not the default home app, **Set as default launcher** appears near the
    top above **Style**. One tap opens Android's own role dialog (`RoleManager`, `ROLE_HOME`);
-   after granting, the row disappears. Cancelling the dialog (Back or outside tap) returns
-   to the options panel without opening settings, and the next tap shows the dialog again.
-   If the role is unavailable, the dialog cannot open, or Android returns immediately
-   without showing it (repeated refusals are auto-denied), Paper falls back to **Home
-   settings** (`ACTION_HOME_SETTINGS`), then App details for Paper
+   after granting, the row disappears. Cancelling the dialog (Back or outside tap) never
+   opens settings by itself: the first row still requests the dialog, and a cancelled
+   result while Paper is still not default shows one quiet extra row directly below it,
+   **Choose in Home settings** (`ACTION_HOME_SETTINGS`, then App details for Paper
    (`ACTION_APPLICATION_DETAILS_SETTINGS`, `package:app.paper.launcher`), then the quiet
-   "Couldn't open settings" message. A suppressed request is distinguished from a normal
-   cancel by an immediate `RESULT_CANCELED` (under 300 ms); SDK 36 has no public
-   `shouldShowRequestRoleRationale`, so no hidden API is used and no `NEW_TASK` flag is put
-   on the role intent (which would lose the activity result).
+   "Couldn't open settings" message). That hint state is saved in the existing prefs and
+   survives rotation/recreation, clearing when Paper becomes the default (no hidden
+   `shouldShowRequestRoleRationale` is used and no `NEW_TASK` flag is put on the role
+   intent, which would lose the activity result). If the role is unavailable or the role
+   intent cannot launch, Paper still falls back automatically through Home settings → App
+   details → quiet message.
 4. A quiet bottom row, **Change default home app**, still opens the system home settings
    (with the same fallback chain). (Or use **Settings → Apps → Default apps → Home app**.)
 5. Choose **Paper**.
@@ -345,12 +351,22 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    are registered once in the retained ViewModel and unregistered in `onCleared`; there are
    no extra threads, so recreation does not leak or double-register them. Refresh requests
    coalesce in one queue: events arriving during a load trigger another load after it (never
-   dropped), and `onResume` cheap-checks locale, profile list/quiet mode and
-   `PackageManager.getChangedPackages` sequence first, so unchanged resumes do no full app
-   load while missed or untrackable changes still reload safely. The initial load and first
-   resume do not start duplicate loads. App entries, keys, sorting, grouping, search
-   filtering and favorite reconciliation run off the main thread, and equal state (full
-   entry fields, not just keys or size) is not republished or persisted again.
+   dropped). `onResume` uses locale/profile/quiet state and `PackageManager.getChangedPackages`
+   as a fast *changed* signal; because that sequence covers only the main user and does not
+   prove suspend state, it is never treated as proof that nothing changed. When it reports
+   no change, a full check runs in the background about 1.5 s after resume (cancelled on
+   pause): every resume when another profile exists, otherwise at most once every 10 minutes
+   using `elapsedRealtime`; a full load also refreshes the sequence baseline (covering
+   reboot/sequence reset), and equal entries publish nothing. Process start always does a
+   full load (covering process death). The initial load and first resume do not start
+   duplicate loads. App entries normalize search keys, sort order and full grouping off the
+   main thread at load time; all-apps query changes filter/group synchronously from those
+   precomputed keys (no stale rows, no scroll request consumed against old sections, and a
+   live valid letter selection is never overwritten). The picker filters synchronously from
+   precomputed keys with no empty first frame or previous-query rows. Visible favorites
+   reconcile synchronously from the keyed map after every edit (remove-then-add at once sees
+   the updated six limit), and a load during a user edit merges refreshed labels by key into
+   the current favorites, persisting only real changes and never dropping the edit.
 7. **Long press.** Every favorite row and all-apps row uses `combinedClickable` plus a
    labelled custom "Options for …" action and opens the same quiet bottom panel: **App
    info** (`LauncherApps.startAppDetailsActivity` with the component and user of the app,
@@ -402,8 +418,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     grouping, search filtering or favorite reconciliation runs on the main thread
     (favorites/style load and save, app list load, reducer, suspension checks, default hint
     resolution, animation-scale reads run on `Dispatchers.IO`/`Dispatchers.Default`; the
-    picker and all-apps search results are computed in background and published with
-    equality guards). Header candidate heights are measured once per width/density/font
+    picker and all-apps queries filter synchronously from precomputed search keys; keys,
+    sorting, full grouping, defaults and favorite reconciliation inputs are prepared off
+    the main thread at load time). Header candidate heights are measured once per width/density/font
     scale/locale/look/choices (TextMeasurer); Words reserves its widest wording and only
     Digital's changing text is remeasured per minute, while the minute timer itself exists
     only while resumed and home is visible. Favorites writes go through one
@@ -656,7 +673,8 @@ app/src/main/java/app/paper/launcher/
     AppAlphabet.kt                  base letter, sort, sections, `#` handling, strip letters,
                                     target-section selection, LetterStripGeometry layout
                                     (sizes + drawn/touch centers)
-    AppSearch.kt                    case/accent/whitespace-insensitive label filter
+    AppSearch.kt                    case/accent/whitespace-insensitive label filter and
+                                    synchronous picker candidate filter from precomputed keys
     DefaultFavorites.kt             first-run defaults: resolved hints + static fallback
     FavoriteListOps.kt              visible cap 6, stored bound 12, add/remove/replace/move/
                                     toggle, full-removal package+user removal
@@ -664,7 +682,8 @@ app/src/main/java/app/paper/launcher/
                                     identifiers, sanitized labels, strict validation)
     FavoritesRepository.kt          missing/unreadable/corrupt states, primary/backup
                                     fallback + more-complete-copy healing
-    FavoritesReconciler.kt          visible / hidden in place / confirmed full removal
+    FavoritesReconciler.kt          visible / hidden in place / confirmed full removal,
+                                    FavoriteMerge refreshed-label keyed merge
     HomeCompactLayout.kt            compact-height whole-row viewport planning
     ListLayoutPolicy.kt             short-screen header/search collapse, fades and mask stops
     HomeGestures.kt                 favorites-overflow scroll policy, edge/swipe threshold,
@@ -674,13 +693,16 @@ app/src/main/java/app/paper/launcher/
     EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
     StyleSetting.kt                 Mono/Paper + DateFormatting (per-locale cached formatters)
                                     + one-shot midnight delay + Motion
-    DefaultLauncherPolicy.kt        role result classification, cancel vs suppressed
-                                    (300 ms), set-default row visibility, settings fallback
-                                    order and app-details data URI
+    DefaultLauncherPolicy.kt        role result classification, cancel "Choose in Home
+                                    settings" hint state, set-default row visibility,
+                                    settings fallback order and app-details data URI
     AppRefreshPolicy.kt             resume diff of locale/profile/package sequence,
-                                    refresh decision, single RefreshQueue coalescing
+                                    refresh decision, RefreshQueue coalescing,
+                                    AppFreshnessPolicy settled 1.5 s full check (every
+                                    resume with another profile, else 10 min elapsed)
     AppLoadReducer.kt               off-main app-list reduce: keys, alphabet, defaults,
-                                    reconcile, full/query AppListGrouping (sections + headers)
+                                    reconcile, full/query AppListGrouping (sections + headers),
+                                    resolveSelectedLetter retaining live valid selection
     HeaderSetting.kt                ClockStyle / CalendarStyle stored values + defaults,
                                     HeaderChoice
     HeaderFormatting.kt             DatePatternProvider interface, English-only TimeWords
@@ -718,20 +740,20 @@ app/src/main/java/app/paper/launcher/
                                     clock, full/short/week/month calendar, single semantics
     AllAppsScreen.kt                compact date header (tap = Back to favorites via goHome),
                                     search, grouped LazyColumn, scroll-to-letter
-                                    (grouping supplied by the ViewModel; offscreen mask layer
-                                    only when fades/inset/peek are active)
+                                    (grouping supplied synchronously by the ViewModel;
+                                    unchanged offscreen `DstIn` mask layer)
     AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
     Overlays.kt                     context menu, home options panel (RoleManager top row,
                                     CLOCK/CALENDAR option rows, ActivityResult launcher),
                                     favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 190 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 201 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (190 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (201 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
@@ -754,21 +776,31 @@ variant, JUnit 4):
   landing on the minute boundary.
 - `HeaderTapGuardTest` (2): first/after-guard taps allowed, guard at least the 160 ms
   transition, fast repeated taps blocked in either direction, conservative negative delta.
-- `AppLoadReducerTest` (6): equal state does not rewrite favorites, changed label /
+- `AllAppsAndPickerSyncTest` (3): picker filters precomputed keys for current query only,
+  all-apps grouping always matches current query with no stale sections, live valid letter
+  selection is not overwritten by a load.
+- `FavoriteMergeTest` (3): merge refreshed labels/system flags by key while preserving
+  user edits/order/added/removed entries, unchanged merge returns same instance, sync
+  keyed-map reconcile after remove-then-add respects six limit immediately.
+- `DefaultLauncherPolicyTest` (4): set-default row visibility, cancel hint row state
+  transitions (show on cancel while not default, survive observed-not-default, clear on
+  default), granted/cancelled outcomes, cancelled never falls back automatically while
+  unavailable role falls back in Home settings → app details → message order.
+- `AppLoadReducerTest` (7): equal state does not rewrite favorites, changed label /
   system flag / suspended flag with the same keys are distinct states, defaults only seed
   on readable uninitialized stores, reconcile hides missing/suspended/overflow without
   deleting, full/query grouping and header indices match alphabet grouping, selected
-  letter fallback.
-- `AppRefreshPolicyTest` (6): unchanged resume needs no reload, install/removal/update/
+  letter fallback, work-profile update and suspend/unsuspend distinct published states.
+- `AppRefreshPolicyTest` (7): unchanged resume needs no reload, install/removal/update/
   rename/component/enable/disable/suspend events (dirty), locale change, profile
   add/remove/pause quiet-mode change and advanced package sequence trigger reload,
   unavailable change tracking forces a safe reload, initial load plus first resume do not
   duplicate loads, events during an in-flight load are not dropped, debounce requests
-  coalesce.
-- `DefaultLauncherPolicyTest` (4): set-default row only when not default, granted/held
-  role results, first Back/outside cancel distinguished from suppressed dialog by elapsed
-  time, unavailable role falls back in Home settings → app details → message order with
-  `package:` data URI.
+  coalesce, sequence reset after reboot is treated as changed not clean.
+- `AppFreshnessPolicyTest` (3): missed work-profile update schedules full check every
+  resume, paused resumes cancel/don't schedule, single-profile settle window is at most
+  once per 10 minutes (1.5 s delay constant), process death/no baseline schedules first
+  settled check and negative elapsed is conservative.
 - `AppAlphabetTest` (13): normalization incl. combining Éclair and Vietnamese, sorting,
   section grouping/order, exam set (Apple, Éclair precomposed/combining, Đào, Đèn, Äpfel,
   3M, #tag, emoji, Греция, 日本語, blank-label package fallback, two Notes), `#` group,
@@ -903,19 +935,27 @@ the Pixel 7 in the later device step:
   background.
 - Whether every OEM exposes `FLAG_SUSPENDED` and role/intent/category defaults like
   AOSP/Pixel.
-- Role dialog flow on device: first Back/outside cancel returning to options without
-  settings, next tap showing the role dialog again, suppression after repeated refusals
-  falling through Home settings → app details → quiet message, and role state refresh on
-  resume/return; the suppressed-vs-cancel heuristic is the 300 ms result threshold because
-  SDK 36 has no public `shouldShowRequestRoleRationale`.
+- Role dialog flow on device: first Back/outside cancel returning to options with the
+  quiet "Choose in Home settings" row directly under Set as default launcher, row
+  surviving rotation/process recreation and clearing when Paper becomes default, next tap
+  still showing the role dialog, unavailable role/launch failure falling through Home
+  settings → app details → quiet message, and role state refresh on resume/return.
 - Release R8/resource-shrunk APK at runtime (startup, ViewModel reflection with no custom
-  keep rules, fonts and licenses loading), and signing with an external keystore file
-  (unsigned release was verified here; no keystore was created/read).
-- Resume refresh decisions against real broadcasts/process death (missed callbacks,
-  package sequence tracking, profile quiet mode, locale change), and off-main picker/
-  search/grouping updates under load.
-- Shared cached grain brush output matching the previous per-surface bitmaps, and the
-  conditional all-apps offscreen layer producing identical fade pixels.
+  keep rules, fonts and licenses loading), and signing with an external keystore file:
+  behavior with the property/env unset (unsigned) and missing file/field/keystore
+  (release packaging fails naming the missing item, never values; test/lint still work)
+  is configured/testable here, but the successful keystore-signing path was not executed
+  because no keystore/key/password was created or read.
+- Resume refresh decisions against real broadcasts/process death: changed package
+  sequence immediate reload, no-change 1.5 s settled full check cancelled on pause, every
+  resume with another profile, 10-minute elapsedRealtime limit for single profile,
+  missed work-profile updates, missed suspend/unsuspend, reboot sequence reset and process
+  death recovery; synchronous search/picker/selection/visible-favorite/merge behavior
+  under live loads.
+- Shared cached grain brush output matching the previous per-surface bitmaps. The all-apps
+  offscreen skip was reverted: it could only trigger when fades were dropped (usable
+  height below one row) with keyboard-open zero bottom inset and no peek, practically
+  never on a normal phone screen, so the unchanged offscreen `DstIn` layer is kept.
 - Home header choices on device: default None/Full date pixel identity, every clock ×
   calendar combination in all four looks, Analog thin-line face, week/month grids with
   today marked by weight + mark, TalkBack single header description (no per-cell nodes, no

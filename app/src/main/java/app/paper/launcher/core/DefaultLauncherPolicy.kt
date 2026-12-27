@@ -2,8 +2,7 @@ package app.paper.launcher.core
 
 enum class RoleRequestOutcome {
     GRANTED,
-    CANCELLED_BY_USER,
-    DIALOG_NOT_SHOWN,
+    CANCELLED,
     ROLE_UNAVAILABLE,
 }
 
@@ -15,28 +14,32 @@ enum class DefaultLauncherFallbackTarget {
 
 object DefaultLauncherPolicy {
     const val RESULT_OK = -1
-    const val SUPPRESSED_MAX_ELAPSED_MS = 300L
     const val MESSAGE = "Couldn't open settings"
 
     fun showSetDefaultRow(isDefaultHome: Boolean): Boolean = !isDefaultHome
 
-    fun classifyRequestResult(
-        resultCode: Int,
-        elapsedMs: Long,
-        roleHeld: Boolean,
-    ): RoleRequestOutcome = when {
+    fun showChooseInHomeSettingsRow(isDefaultHome: Boolean, chooseHint: Boolean): Boolean =
+        !isDefaultHome && chooseHint
+
+    fun classifyRequestResult(resultCode: Int, roleHeld: Boolean): RoleRequestOutcome = when {
         roleHeld || resultCode == RESULT_OK -> RoleRequestOutcome.GRANTED
-        elapsedMs in 0 until SUPPRESSED_MAX_ELAPSED_MS -> RoleRequestOutcome.DIALOG_NOT_SHOWN
-        else -> RoleRequestOutcome.CANCELLED_BY_USER
+        else -> RoleRequestOutcome.CANCELLED
     }
 
-    fun needsSettingsFallback(outcome: RoleRequestOutcome): Boolean = when (outcome) {
-        RoleRequestOutcome.DIALOG_NOT_SHOWN,
-        RoleRequestOutcome.ROLE_UNAVAILABLE,
-        -> true
-        RoleRequestOutcome.GRANTED,
-        RoleRequestOutcome.CANCELLED_BY_USER,
-        -> false
+    fun needsSettingsFallback(outcome: RoleRequestOutcome): Boolean =
+        outcome == RoleRequestOutcome.ROLE_UNAVAILABLE
+
+    fun chooseHintAfterRoleObserved(current: Boolean, roleHeld: Boolean): Boolean =
+        if (roleHeld) false else current
+
+    fun chooseHintAfterRoleResult(
+        current: Boolean,
+        roleHeld: Boolean,
+        outcome: RoleRequestOutcome,
+    ): Boolean = when {
+        roleHeld -> false
+        outcome == RoleRequestOutcome.CANCELLED -> true
+        else -> current
     }
 
     fun fallbackTargets(): List<DefaultLauncherFallbackTarget> = listOf(

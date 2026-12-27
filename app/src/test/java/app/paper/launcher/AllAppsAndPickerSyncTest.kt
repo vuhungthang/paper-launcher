@@ -1,0 +1,79 @@
+package app.paper.launcher
+
+import app.paper.launcher.core.AllAppsGrouping
+import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppLoadReducer
+import app.paper.launcher.core.AppSearch
+import app.paper.launcher.model.AppEntry
+import app.paper.launcher.model.AppKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AllAppsAndPickerSyncTest {
+    private fun app(pkg: String, label: String) = AppEntry(pkg, "Main", label, 0L)
+
+    @Test
+    fun pickerCandidatesFilterPrecomputedKeysForCurrentQueryOnly() {
+        val apps = listOf(
+            app("pkg.notes", "Notes"),
+            app("pkg.cafe", "Café"),
+            app("pkg.maps", "Maps"),
+        )
+        val favoriteKeys = setOf(AppKey("pkg.notes", "Main", 0L))
+        assertEquals(
+            listOf("pkg.cafe", "pkg.maps"),
+            AppSearch.pickerCandidates(
+                apps = apps,
+                favoriteKeys = favoriteKeys,
+                excludeFavorites = true,
+                query = "",
+            ).map { it.packageName },
+        )
+        assertEquals(
+            listOf("pkg.cafe"),
+            AppSearch.pickerCandidates(
+                apps = apps,
+                favoriteKeys = favoriteKeys,
+                excludeFavorites = true,
+                query = "cafe",
+            ).map { it.packageName },
+        )
+        assertEquals(
+            listOf("pkg.notes"),
+            AppSearch.pickerCandidates(
+                apps = apps,
+                favoriteKeys = favoriteKeys,
+                excludeFavorites = false,
+                query = "notes",
+            ).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun allAppsGroupingAlwaysMatchesCurrentQueryWithNoStaleSections() {
+        val apps = AppAlphabet.sortPrepared(
+            listOf(app("pkg.apple", "Apple"), app("pkg.notes", "Notes"), app("pkg.maps", "Maps")),
+        )
+        val notes = AllAppsGrouping.build(apps, "notes")
+        val maps = AllAppsGrouping.build(apps, "maps")
+        assertEquals(listOf("Notes"), notes.sections.flatMap { it.apps }.map { it.label })
+        assertEquals(listOf("Maps"), maps.sections.flatMap { it.apps }.map { it.label })
+        assertFalse(notes.sections == maps.sections)
+        val blank = AllAppsGrouping.build(apps, "")
+        assertEquals(3, blank.sections.flatMap { it.apps }.size)
+    }
+
+    @Test
+    fun liveValidLetterSelectionIsNotOverwrittenByALoad() {
+        val alphabet = listOf('#') + ('A'..'Z')
+        // A load started with snapshot 'A'; a live scrub selected 'M', still valid.
+        assertEquals('M', AppLoadReducer.resolveSelectedLetter('M', alphabet))
+        assertEquals('M', AppLoadReducer.resolveSelectedLetter('M', ('A'..'Z').toList()))
+        // Only an invalid live selection falls back.
+        assertEquals('#', AppLoadReducer.resolveSelectedLetter('?', alphabet))
+        assertEquals('A', AppLoadReducer.resolveSelectedLetter('?', ('A'..'Z').toList()))
+        assertTrue(AppLoadReducer.resolveSelectedLetter('M', alphabet) != 'A')
+    }
+}

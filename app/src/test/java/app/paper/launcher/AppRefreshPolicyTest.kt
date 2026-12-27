@@ -1,5 +1,6 @@
 package app.paper.launcher
 
+import app.paper.launcher.core.AppFreshnessPolicy
 import app.paper.launcher.core.AppRefreshPolicy
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
@@ -245,6 +246,23 @@ class AppRefreshPolicyTest {
     }
 
     @Test
+    fun sequenceResetAfterRebootIsTreatedAsChangedNotClean() {
+        val beforeReboot = baseline.copy(packageSequence = 50)
+        val afterReboot = baseline.copy(packageSequence = 5)
+        val diff = AppRefreshPolicy.diffObservation(beforeReboot, afterReboot)
+        assertEquals(true, diff.packagesChanged)
+        assertTrue(diff.externalChange)
+        assertTrue(
+            AppRefreshPolicy.shouldRefreshOnResume(
+                appsLoaded = true,
+                refreshInFlight = false,
+                dirty = false,
+                signals = diff,
+            ),
+        )
+    }
+
+    @Test
     fun requestsArrivingDuringDebounceAreCoalescedIntoOneLoad() {
         val queue = RefreshQueue()
         queue.request()
@@ -254,5 +272,129 @@ class AppRefreshPolicyTest {
         assertEquals(3L, ticket)
         assertFalse(queue.complete(ticket!!))
         assertFalse(queue.hasPending())
+    }
+}
+
+class AppFreshnessPolicyTest {
+    private fun observation(profiles: List<String>) = RefreshObservation(
+        localeTag = "en-US",
+        profileStates = profiles,
+        packageSequence = 12,
+        packageTrackingAvailable = true,
+    )
+
+    @Test
+    fun missedWorkProfileUpdateSchedulesSettledFullCheckEveryResume() {
+        val withWorkProfile = observation(listOf("s:0:q:false", "s:10:q:false"))
+        assertTrue(AppFreshnessPolicy.hasOtherProfiles(withWorkProfile))
+        assertFalse(AppFreshnessPolicy.hasOtherProfiles(observation(listOf("s:0:q:false"))))
+        assertFalse(AppFreshnessPolicy.hasOtherProfiles(null))
+
+        // Even with a recent full check, another profile means check every resume.
+        assertTrue(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = true,
+                changedPackagesReportedNoChange = true,
+                hasOtherProfiles = true,
+                nowElapsedRealtimeMs = 1_001L,
+                lastFullCheckElapsedRealtimeMs = 1_000L,
+            ),
+        )
+        assertTrue(
+            AppFreshnessPolicy.shouldRunSettledFullCheck(
+                hasOtherProfiles = true,
+                nowElapsedRealtimeMs = 1_001L,
+                lastFullCheckElapsedRealtimeMs = 1_000L,
+            ),
+        )
+        // The settled check is cancelled on pause; changed sequence reloads immediately.
+        assertFalse(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = false,
+                changedPackagesReportedNoChange = true,
+                hasOtherProfiles = true,
+                nowElapsedRealtimeMs = 1_001L,
+                lastFullCheckElapsedRealtimeMs = 1_000L,
+            ),
+        )
+        assertFalse(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = true,
+                changedPackagesReportedNoChange = false,
+                hasOtherProfiles = true,
+                nowElapsedRealtimeMs = 1_001L,
+                lastFullCheckElapsedRealtimeMs = 1_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun missedSuspendAndUnsuspendSingleProfileChecksAtMostEveryTenMinutes() {
+        val last = 1_000L
+        assertFalse(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = true,
+                changedPackagesReportedNoChange = true,
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = last + AppFreshnessPolicy.SINGLE_PROFILE_INTERVAL_MS - 1L,
+                lastFullCheckElapsedRealtimeMs = last,
+            ),
+        )
+        assertTrue(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = true,
+                changedPackagesReportedNoChange = true,
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = last + AppFreshnessPolicy.SINGLE_PROFILE_INTERVAL_MS,
+                lastFullCheckElapsedRealtimeMs = last,
+            ),
+        )
+        // If a full load ran during the 1.5 s settle window, the single-profile interval wins.
+        assertFalse(
+            AppFreshnessPolicy.shouldRunSettledFullCheck(
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = last + 1_500L,
+                lastFullCheckElapsedRealtimeMs = last + 1_200L,
+            ),
+        )
+        assertTrue(
+            AppFreshnessPolicy.shouldRunSettledFullCheck(
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = last + AppFreshnessPolicy.SINGLE_PROFILE_INTERVAL_MS,
+                lastFullCheckElapsedRealtimeMs = last,
+            ),
+        )
+        assertEquals(1_500L, AppFreshnessPolicy.SETTLED_DELAY_MS)
+        assertEquals(600_000L, AppFreshnessPolicy.SINGLE_PROFILE_INTERVAL_MS)
+    }
+
+    @Test
+    fun processDeathHasNoFullCheckBaselineAndSchedulesFirstSettledCheck() {
+        assertTrue(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = true,
+                changedPackagesReportedNoChange = true,
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = 10_000L,
+                lastFullCheckElapsedRealtimeMs = null,
+            ),
+        )
+        assertTrue(
+            AppFreshnessPolicy.shouldRunSettledFullCheck(
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = 10_000L,
+                lastFullCheckElapsedRealtimeMs = null,
+            ),
+        )
+        // Negative elapsed (defensive clock reset) schedules rather than skipping.
+        assertTrue(
+            AppFreshnessPolicy.shouldScheduleSettledFullCheck(
+                activityResumed = true,
+                changedPackagesReportedNoChange = true,
+                hasOtherProfiles = false,
+                nowElapsedRealtimeMs = 500L,
+                lastFullCheckElapsedRealtimeMs = 1_000L,
+            ),
+        )
     }
 }
