@@ -1,0 +1,38 @@
+# Android / Gradle / Kotlin output
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+bin/
+gen/
+out/
+target/
+build/
+.gradle/
+*/build/
+
+# Local configuration
+local.properties
+
+# Keystores and secrets
+*.jks
+*.keystore
+keystore.properties
+*.pem
+*.key
+
+# IDE files
+.idea/
+*.iml
+.project
+.classpath
+.settings/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Tooling
+.commandcode/
