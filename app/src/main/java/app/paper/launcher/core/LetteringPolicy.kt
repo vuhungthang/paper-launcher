@@ -173,6 +173,23 @@ object LetteringPolicy {
     }
 
     /**
+     * Print has no pen-circle reserve: keep exactly 1 when two-digit numbers fit today
+     * (e.g. 411 dp at 100%), and shrink all Print day numbers together only when a
+     * two-digit number does not fit its cell (e.g. 320 dp at 200% text).
+     */
+    fun printDayNumberFitFactor(
+        cellWidthPx: Float,
+        maxTwoDigitAdvancePx: Float,
+    ): Float {
+        if (cellWidthPx <= 0f || maxTwoDigitAdvancePx <= 0f) return 1f
+        if (maxTwoDigitAdvancePx <= cellWidthPx) return 1f
+        return (cellWidthPx / maxTwoDigitAdvancePx).coerceIn(0.05f, 1f)
+    }
+
+    fun isTwoDigitDayLabel(label: String): Boolean =
+        label.codePointCount(0, label.length) >= 2
+
+    /**
      * Stroke-centreline radius for the handmade circle: starts at ink half-size plus the
      * desired gap plus half stroke, shrinks symmetrically toward the ink if space is tight,
      * and never goes inside the ink/stroke boundary.

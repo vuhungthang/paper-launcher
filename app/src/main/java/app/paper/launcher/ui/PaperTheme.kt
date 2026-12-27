@@ -161,6 +161,9 @@ object PaperFonts {
         LetteringStyle.REENIE -> R.font.reenie_beanie
     }
 
+    private val typefaces = ConcurrentHashMap<LetteringStyle, Typeface>()
+    private val printDayTypeface = ConcurrentHashMap<String, Typeface>()
+
     fun typeface(context: Context, style: LetteringStyle): Typeface? {
         val id = resourceId(style) ?: return null
         typefaces[style]?.let { return it }
@@ -169,7 +172,13 @@ object PaperFonts {
         return loaded
     }
 
-    private val typefaces = ConcurrentHashMap<LetteringStyle, Typeface>()
+    fun printDayTypeface(context: Context): Typeface? {
+        printDayTypeface["inter600"]?.let { return it }
+        val loaded = runCatching { ResourcesCompat.getFont(context, R.font.inter_600) }.getOrNull()
+            ?: return null
+        printDayTypeface["inter600"] = loaded
+        return loaded
+    }
 
     fun lettering(style: LetteringStyle): FontFamily = when (style) {
         LetteringStyle.PRINT -> Inter

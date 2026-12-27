@@ -247,6 +247,33 @@ class LetteringPolicyTest {
     }
 
     @Test
+    fun printDayNumberFitFactorKeeps411And100PercentExactAndFits320At200Percent() {
+        val cell411 = (411f - 36.6f - 60f) / 7f
+        val cell320 = (320f - 36.6f - 60f) / 7f
+        val weekTwoDigit100 = 20.2f
+        val weekTwoDigit200 = 40.4f
+        val monthTwoDigit100 = 17.035f
+        val monthTwoDigit200 = 34.07f
+        // 411 dp at 100%: both calendars fit, so the shared value is exactly 1.
+        assertEquals(1f, LetteringPolicy.printDayNumberFitFactor(cell411, weekTwoDigit100), 0f)
+        assertEquals(1f, LetteringPolicy.printDayNumberFitFactor(cell411, monthTwoDigit100), 0f)
+        // 320 dp at 100% also fits.
+        assertEquals(1f, LetteringPolicy.printDayNumberFitFactor(cell320, weekTwoDigit100), 0f)
+        // 320 dp at 200%: two-digit week numbers overflow and the shared factor fits them.
+        val weekFactor = LetteringPolicy.printDayNumberFitFactor(cell320, weekTwoDigit200)
+        val monthFactor = LetteringPolicy.printDayNumberFitFactor(cell320, monthTwoDigit200)
+        assertTrue(weekFactor < 1f)
+        assertTrue(monthFactor < 1f)
+        assertTrue(weekTwoDigit200 * weekFactor <= cell320 + 0.001f)
+        assertTrue(monthTwoDigit200 * monthFactor <= cell320 + 0.001f)
+        val shared = minOf(weekFactor, monthFactor)
+        assertTrue(weekTwoDigit200 * shared <= cell320 + 0.001f)
+        assertTrue(monthTwoDigit200 * shared <= cell320 + 0.001f)
+        assertTrue(LetteringPolicy.isTwoDigitDayLabel("27"))
+        assertFalse(LetteringPolicy.isTwoDigitDayLabel("7"))
+    }
+
+    @Test
     fun defaultHeaderRequiresPrintLetteringAsWellAsDefaultClockAndCalendar() {
         assertTrue(
             LetteringPolicy.usesDefaultHeader(

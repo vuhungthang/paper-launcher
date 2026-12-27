@@ -282,7 +282,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    25.99 dp) while its month title stays unchanged, and Reenie secondary calendar ink uses
    alpha 0.86 instead of 0.72. Day numbers stay on one line, fit the cell, and all shrink
    together via a measured fit factor with clearance for the pen circle and neighbours.
-   Week/Month today uses a fixed irregular pen-circle path sized from the day's measured ink
+   Print day numbers use the same shared fit factor only when a two-digit label no longer
+   fits its cell (measured with Inter tabular digits): at 411 dp/100% the factor is exactly
+   1 and Print drawing is unchanged, while at 320 dp/200% Print Week/Month day numbers
+   shrink together to fit their cells. Week/Month today uses a fixed irregular pen-circle path sized from the day's measured ink
    bounds with 3.5 dp side / 2.75 dp vertical gaps and 1.0 dp stroke, centred on the ink and
    shrinking the gaps symmetrically (never crossing the digits) when space is tight; Print
    keeps its underline. Handwritten Full date line boxes give 46 dp baseline spacing (38 dp
@@ -951,12 +954,12 @@ app/src/main/java/app/paper/launcher/
                                     ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 243 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 244 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (243 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (244 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
@@ -994,13 +997,14 @@ variant, JUnit 4):
   transition, fast repeated taps blocked in either direction, conservative negative delta,
   late-delivered second tap judged by touch-down time, and non-touch taps using callback
   time without waiting longer than before.
-- `LetteringPolicyTest` (6): English weekday/month/clock text covered by all four
+- `LetteringPolicyTest` (7): English weekday/month/clock text covered by all four
   handwriting fonts, Vietnamese weekday+month text falls back from Caveat/Reenie to
   Patrick Hand while Patrick/Dancing cover all 146 Vietnamese letters and month-only text
   is covered, Arabic text/digits fall back to Print for every font, measured role heights
   (clock 25.8 / week-day 11.76 / month-day 9.92 / month-name 16.28–18.5 / weekday initials
-  7.64–8.30 dp) including Reenie alpha/word scale, day-number fit factor, and the default
-  header predicate requiring Print.
+  7.64–8.30 dp) including Reenie alpha/word scale, day-number fit factor, Print
+  two-digit-only fit factor (exactly 1 at 411 dp/100%, fits at 320 dp/200%), and the
+  default header predicate requiring Print.
 - `AllAppsAndPickerSyncTest` (5): picker filters precomputed keys for current query only,
   picker candidates follow recovered/default-seeded favorites through the same path,
   all-apps grouping always matches current query with no stale sections, live valid letter
@@ -1254,9 +1258,10 @@ the Pixel 7 in the later device step:
   tightened symmetric gaps where fitting wins; handwritten Analog face/ticks/hands and
   rim; Vietnamese Caveat/Reenie fallback to Patrick Hand and Arabic fallback to Print;
   only the chosen font loads at startup (Blocking, small local TTF) and Options opens
-  without a visible font-load stall. Print's two-digit day numbers also exceed the cell at
-  320 dp/200% (week ~40.4 dp advance, month ~34.1 dp in 31.9 dp cells) and were left
-  unchanged as requested.
+  without a visible font-load stall. Print two-digit day numbers use the shared fit factor
+  only when they no longer fit the cell (320 dp/200%, week ~40.4 dp advance, month ~34.1 dp
+  in 31.9 dp cells), leaving 411 dp/100% at exactly factor 1; a device screenshot is still
+  needed to confirm the 320 dp/200% result.
 
 ## Optional ideas (not built in v1)
 

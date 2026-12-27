@@ -213,7 +213,7 @@ private fun weekDayStyle(
             role = LetteringRole.DIGIT,
         )
     }
-    val base = PaperType.app(look, if (compact) 15.0f else 16.0f).copy(
+    val base = PaperType.app(look, (if (compact) 15.0f else 16.0f) * fitFactor).copy(
         fontFeatureSettings = "tnum",
         textAlign = TextAlign.Start,
     )
@@ -287,7 +287,7 @@ private fun monthDayStyle(
             },
         )
     }
-    val base = PaperType.app(look, if (compact) 12.5f else 13.5f).copy(
+    val base = PaperType.app(look, (if (compact) 12.5f else 13.5f) * fitFactor).copy(
         fontFeatureSettings = "tnum",
         textAlign = TextAlign.Start,
     )
@@ -388,6 +388,9 @@ internal fun rememberHomeHeaderState(
     }
     val cellWidthPx = (headerWidthPx / 7f).coerceAtLeast(1f)
     val letteringTypeface = rememberLetteringTypeface(lettering)
+    val printDayTypeface = rememberPrintDayTypeface(
+        lettering == LetteringStyle.PRINT && (needsWeek || needsMonth),
+    )
     val dayNumberFitFactor = remember(
         headerWidthPx,
         density,
@@ -395,15 +398,55 @@ internal fun rememberHomeHeaderState(
         lettering,
         locale,
         letteringTypeface,
+        printDayTypeface,
         weekRow,
         monthGrid,
         needsWeek,
         needsMonth,
     ) {
-        if (lettering == LetteringStyle.PRINT ||
-            letteringTypeface == null ||
-            (!needsWeek && !needsMonth)
-        ) {
+        if (!needsWeek && !needsMonth) {
+            1f
+        } else if (lettering == LetteringStyle.PRINT) {
+            val paint = printDayTypeface?.let {
+                letteringPaint(it).apply { fontFeatureSettings = "tnum" }
+            }
+            if (paint == null) {
+                1f
+            } else {
+                fun printFactor(labels: List<String>, baseSizeSp: Float): Float {
+                    val twoDigit = labels.filter(LetteringPolicy::isTwoDigitDayLabel)
+                    if (twoDigit.isEmpty()) return 1f
+                    val sizePx = with(density) { baseSizeSp.sp.toPx() }
+                    val maxAdvance = twoDigit.maxOf { label ->
+                        measureLetteringInk(paint, label, sizePx).advance
+                    }
+                    return LetteringPolicy.printDayNumberFitFactor(
+                        cellWidthPx = cellWidthPx,
+                        maxTwoDigitAdvancePx = maxAdvance,
+                    )
+                }
+                var factor = 1f
+                if (needsWeek) {
+                    factor = minOf(
+                        factor,
+                        printFactor(
+                            weekRow.days.map { it.dayLabel },
+                            if (compact) 15.0f else 16.0f,
+                        ),
+                    )
+                }
+                if (needsMonth) {
+                    factor = minOf(
+                        factor,
+                        printFactor(
+                            monthGrid.weeks.flatMap { it }.mapNotNull { it.label },
+                            if (compact) 12.5f else 13.5f,
+                        ),
+                    )
+                }
+                factor
+            }
+        } else if (letteringTypeface == null) {
             1f
         } else {
             val paint = letteringPaint(letteringTypeface)
@@ -1057,6 +1100,7 @@ private fun WeekRowContent(
                     circleColumn = physicalColumn,
                     cellWidthPx = cellWidthPx,
                     rtl = rtl,
+                    fitFactor = fitFactor,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1131,6 +1175,7 @@ private fun MonthGridContent(
                             circleColumn = physicalColumn,
                             cellWidthPx = cellWidthPx,
                             rtl = rtl,
+                            fitFactor = fitFactor,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -1160,12 +1205,14 @@ private fun DayNumberText(
     circleColumn: Int,
     cellWidthPx: Float,
     rtl: Boolean,
+    fitFactor: Float,
     modifier: Modifier = Modifier,
 ) {
     var bounds by remember { mutableStateOf(DayTextBounds()) }
     val layoutDirection = LocalLayoutDirection.current
     val inkPaint = remember(typeface) { typeface?.let(::letteringPaint) }
     val handwritten = LetteringPolicy.usesHandwrittenHeader(lettering)
+    val singleLine = handwritten || (lettering == LetteringStyle.PRINT && fitFactor < 1f)
     Box(
         modifier = modifier
             .drawBehind {
@@ -1206,8 +1253,8 @@ private fun DayNumberText(
         BasicText(
             text = text,
             style = style,
-            maxLines = if (handwritten) 1 else Int.MAX_VALUE,
-            softWrap = !handwritten,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            softWrap = !singleLine,
             overflow = if (handwritten) TextOverflow.Visible else TextOverflow.Clip,
             onTextLayout = { result ->
                 bounds = DayTextBounds(

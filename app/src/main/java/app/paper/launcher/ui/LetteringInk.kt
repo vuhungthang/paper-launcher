@@ -37,3 +37,11 @@ internal fun rememberLetteringTypeface(style: LetteringStyle): Typeface? {
     val context = LocalContext.current
     return remember(context, style) { PaperFonts.typeface(context, style) }
 }
+
+@Composable
+internal fun rememberPrintDayTypeface(enabled: Boolean): Typeface? {
+    val context = LocalContext.current
+    return remember(context, enabled) {
+        if (enabled) PaperFonts.printDayTypeface(context) else null
+    }
+}
