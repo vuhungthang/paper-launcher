@@ -1,10 +1,13 @@
 package app.paper.launcher
 
 import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.AppSection
+import app.paper.launcher.core.LabelSanitizer
 import app.paper.launcher.core.LetterStripGeometry
 import app.paper.launcher.core.TextNormalizer
 import app.paper.launcher.model.AppEntry
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -320,6 +323,101 @@ class AppAlphabetTest {
             assertTrue(center > previous)
             previous = center
             assertEquals(letters[index], layout.letterAt(center, letters))
+        }
+    }
+
+    @Test
+    fun precomputedKeysSingleSortAndSearchMatchLegacyBehavior() {
+        val apps = listOf(
+            AppEntry("pkg.3m", "Main", "3M", 0L),
+            AppEntry("pkg.dao", "Main", "Đào", 0L),
+            AppEntry("pkg.dien", "Main", "Điện thoại", 0L),
+            AppEntry("pkg.cafe", "Main", "Café", 0L),
+            AppEntry("pkg.eclair", "Main", "Éclair", 0L),
+            AppEntry("pkg.notes1", "Main", "Notes", 0L),
+            AppEntry("pkg.notes2", "Main", "Notes", 0L),
+            AppEntry("pkg.hash", "Main", "#tag", 0L),
+            AppEntry("pkg.emoji", "Main", "😀 Fun", 0L),
+            AppEntry("pkg.jp", "Main", "日本語", 0L),
+            AppEntry("pkg.dirty", "Main", "\u202ENotes\nPro", 0L),
+            AppEntry("pkg.blank", "Main", "", 0L),
+            AppEntry("pkg.dupe", "A", "Notes", 1L),
+            AppEntry("pkg.dupe", "B", "Notes", 1L),
+        )
+
+        fun legacyLabel(app: AppEntry): String = LabelSanitizer.display(app.label, app.packageName)
+
+        fun legacyBase(label: String): Char {
+            val normalized = TextNormalizer.normalize(label).trimStart()
+            if (normalized.isEmpty()) return '#'
+            val first = normalized[0]
+            return if (first in 'a'..'z') first.uppercaseChar() else '#'
+        }
+
+        fun legacySortKey(label: String): String = TextNormalizer.normalize(label).trim()
+
+        fun legacySort(input: List<AppEntry>): List<AppEntry> = input.sortedWith(Comparator { left, right ->
+            val leftLabel = legacyLabel(left)
+            val rightLabel = legacyLabel(right)
+            var result = AppAlphabet.groupRank(legacyBase(leftLabel))
+                .compareTo(AppAlphabet.groupRank(legacyBase(rightLabel)))
+            if (result != 0) return@Comparator result
+            result = legacySortKey(leftLabel).compareTo(legacySortKey(rightLabel))
+            if (result != 0) return@Comparator result
+            result = leftLabel.lowercase(Locale.ROOT).compareTo(rightLabel.lowercase(Locale.ROOT))
+            if (result != 0) return@Comparator result
+            result = left.packageName.compareTo(right.packageName)
+            if (result != 0) return@Comparator result
+            result = left.activityName.compareTo(right.activityName)
+            if (result != 0) return@Comparator result
+            left.userSerial.compareTo(right.userSerial)
+        })
+
+        fun legacyMatches(label: String, query: String): Boolean {
+            val normalizedQuery = TextNormalizer.collapseSpaces(TextNormalizer.normalize(query))
+            if (normalizedQuery.isEmpty()) return true
+            return TextNormalizer.collapseSpaces(TextNormalizer.normalize(label)).contains(normalizedQuery)
+        }
+
+        val legacySorted = legacySort(apps)
+        val preparedSorted = AppAlphabet.sortPrepared(apps)
+        assertEquals(legacySorted, preparedSorted)
+
+        val legacySections = ArrayList<Pair<Char, List<AppEntry>>>()
+        for (app in legacySorted) {
+            val letter = legacyBase(legacyLabel(app))
+            if (legacySections.isEmpty() || legacySections.last().first != letter) {
+                legacySections.add(letter to ArrayList())
+            }
+            (legacySections.last().second as ArrayList).add(app)
+        }
+        val preparedSections = AppAlphabet.groupSorted(preparedSorted)
+        assertEquals(
+            legacySections.map { it.first to it.second },
+            preparedSections.map { it.letter to it.apps },
+        )
+
+        val queries = listOf("", " ", "dien", "Đ", "dao", "cafe", "eclair", "notes", "#", "fun", "😀", "3", "pro", "日本", "none")
+        for (query in queries) {
+            val oldFiltered = if (query.isBlank()) legacySorted else legacySorted.filter {
+                legacyMatches(legacyLabel(it), query)
+            }
+            assertEquals("query=$query", oldFiltered, AppSearch.filter(preparedSorted, query))
+        }
+
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val changed = apps.map { app ->
+                if (app.packageName == "pkg.cafe") app.copy(label = "Zeta Işık") else app
+            }
+            assertEquals(legacySort(changed), AppAlphabet.sortPrepared(changed))
+            assertEquals(
+                changed.filter { it.packageName == "pkg.cafe" },
+                AppSearch.filter(AppAlphabet.sortPrepared(changed), "zeta"),
+            )
+        } finally {
+            Locale.setDefault(originalLocale)
         }
     }
 }

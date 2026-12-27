@@ -6,6 +6,7 @@ import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.AppKey
 import app.paper.launcher.model.Favorite
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -273,5 +274,20 @@ class FavoriteListOpsTest {
             listOf("pkg.a" to 10L, "pkg.b" to 0L),
             remaining.map { it.packageName to it.userSerial },
         )
+    }
+
+    @Test
+    fun resolveReplaceIndexTracksKeyWhenEarlierFavoriteRemoved() {
+        val a = fav("a")
+        val b = fav("b")
+        val c = fav("c")
+        val list = listOf(a, b, c)
+        val afterRemove = list.filterNot { it.key == a.key }
+        val index = FavoriteListOps.resolveReplaceIndex(afterRemove, c.key)
+        assertEquals(1, index)
+        val replaced = FavoriteListOps.replace(afterRemove, index!!, app("x"))
+        assertEquals(listOf("b", "x"), replaced.map { it.packageName })
+
+        assertNull(FavoriteListOps.resolveReplaceIndex(afterRemove, a.key))
     }
 }

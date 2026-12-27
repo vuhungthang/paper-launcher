@@ -3,15 +3,19 @@ package app.paper.launcher.core
 import app.paper.launcher.model.AppEntry
 
 object AppSearch {
+    fun searchKey(label: String): String =
+        TextNormalizer.collapseSpaces(TextNormalizer.normalize(label))
+
     fun matches(label: String, query: String): Boolean {
-        val normalizedQuery = TextNormalizer.collapseSpaces(TextNormalizer.normalize(query))
+        val normalizedQuery = searchKey(query)
         if (normalizedQuery.isEmpty()) return true
-        val normalizedLabel = TextNormalizer.collapseSpaces(TextNormalizer.normalize(label))
-        return normalizedLabel.contains(normalizedQuery)
+        return searchKey(label).contains(normalizedQuery)
     }
 
     fun filter(apps: List<AppEntry>, query: String): List<AppEntry> {
         if (query.isBlank()) return apps
-        return apps.filter { matches(it.displayLabel, query) }
+        val normalizedQuery = searchKey(query)
+        if (normalizedQuery.isEmpty()) return apps
+        return apps.filter { it.searchKey.contains(normalizedQuery) }
     }
 }

@@ -2,6 +2,8 @@ package app.paper.launcher.core
 
 import app.paper.launcher.model.AppKey
 import app.paper.launcher.model.Favorite
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.Base64
 
 data class FavoritesData(
@@ -20,6 +22,7 @@ sealed interface DecodeResult {
 
 object FavoritesCodec {
     const val HEADER = "paper-favorites-v1"
+    const val MAX_IDENTIFIER_CODE_POINTS = 1024
 
     private val encoder: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
     private val decoder: Base64.Decoder = Base64.getUrlDecoder()
@@ -28,10 +31,17 @@ object FavoritesCodec {
         val builder = StringBuilder()
         builder.append(HEADER).append('\n')
         builder.append("initialized=").append(if (data.initialized) '1' else '0').append('\n')
-        for (favorite in data.favorites.filter { it.userSerial >= 0 }.take(FavoriteListOps.MAX_STORED)) {
+        val favorites = data.favorites.asSequence()
+            .filter {
+                it.userSerial >= 0 &&
+                    isValidIdentifier(it.packageName) &&
+                    isValidIdentifier(it.activityName)
+            }
+            .take(FavoriteListOps.MAX_STORED)
+        for (favorite in favorites) {
             builder.append("favorite=")
-                .append(encodeField(LabelSanitizer.sanitize(favorite.packageName))).append('|')
-                .append(encodeField(LabelSanitizer.sanitize(favorite.activityName))).append('|')
+                .append(encodeField(favorite.packageName)).append('|')
+                .append(encodeField(favorite.activityName)).append('|')
                 .append(encodeField(LabelSanitizer.sanitize(favorite.label))).append('|')
                 .append(favorite.userSerial).append('|')
                 .append(if (favorite.isSystemApp) '1' else '0')
@@ -95,12 +105,12 @@ object FavoritesCodec {
     private fun parseFavorite(payload: String): Favorite? {
         val parts = payload.split('|')
         if (parts.size != 5) return null
-        val packageName = decodeField(parts[0])?.let { LabelSanitizer.sanitize(it) } ?: return null
-        val activityName = decodeField(parts[1])?.let { LabelSanitizer.sanitize(it) } ?: return null
+        val packageName = decodeField(parts[0]) ?: return null
+        val activityName = decodeField(parts[1]) ?: return null
+        if (!isValidIdentifier(packageName) || !isValidIdentifier(activityName)) return null
         val label = decodeField(parts[2])?.let { LabelSanitizer.sanitize(it) } ?: return null
         val userSerial = parts[3].toLongOrNull() ?: return null
         if (userSerial < 0) return null
-        if (packageName.isEmpty() || activityName.isEmpty()) return null
         val isSystem = when (parts[4]) {
             "1" -> true
             "0" -> false
@@ -115,12 +125,39 @@ object FavoritesCodec {
         )
     }
 
+    private fun isValidIdentifier(value: String): Boolean {
+        if (value.isEmpty()) return false
+        if (value.codePointCount(0, value.length) > MAX_IDENTIFIER_CODE_POINTS) return false
+        var index = 0
+        while (index < value.length) {
+            val cp = value.codePointAt(index)
+            index += Character.charCount(cp)
+            val type = Character.getType(cp)
+            if (Character.isWhitespace(cp) ||
+                Character.isSpaceChar(cp) ||
+                type == Character.CONTROL.toInt() ||
+                type == Character.FORMAT.toInt() ||
+                type == Character.SURROGATE.toInt() ||
+                type == Character.LINE_SEPARATOR.toInt() ||
+                type == Character.PARAGRAPH_SEPARATOR.toInt()
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     private fun encodeField(value: String): String =
         encoder.encodeToString(value.toByteArray(Charsets.UTF_8))
 
     private fun decodeField(value: String): String? = try {
-        String(decoder.decode(value), Charsets.UTF_8)
-    } catch (_: IllegalArgumentException) {
+        val bytes = decoder.decode(value)
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: Exception) {
         null
     }
 }

@@ -8,9 +8,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +50,8 @@ import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.AppAlphabet
 import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.DateLabels
+import app.paper.launcher.core.ListLayoutPolicy
+import app.paper.launcher.core.ListScreenKind
 import app.paper.launcher.model.AppEntry
 
 @Composable
@@ -56,62 +64,102 @@ fun AllAppsScreen(
     val insets = rememberInsets()
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val compactHeight = maxHeight < 600.dp
-        val topPad = if (compactHeight) insets.top + 16.dp else maxOf(100.7.dp, insets.top + 48.dp)
+        val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        val availableHeightDp = (maxHeight - imeBottom).coerceAtLeast(0.dp).value
+        val safeBottomInset = if (imeBottom > 0.dp) 0.dp else insets.bottom
+        val fontScale = density.fontScale
+        val plan = remember(availableHeightDp, insets.top, safeBottomInset, fontScale) {
+            ListLayoutPolicy.plan(
+                kind = ListScreenKind.ALL_APPS,
+                availableHeightDp = availableHeightDp,
+                topInsetDp = insets.top.value,
+                bottomInsetDp = safeBottomInset.value,
+                fontScale = fontScale,
+            )
+        }
         val startPad = 36.6.dp + insets.start
         val listEndPad = 64.dp + insets.end
 
         val filtered = remember(vm.apps, vm.query) {
             if (vm.query.isBlank()) vm.apps else AppSearch.filter(vm.apps, vm.query)
         }
-        val sections = remember(filtered) { AppAlphabet.group(filtered) }
+        val sections = remember(filtered) { AppAlphabet.groupSorted(filtered) }
         val listState = rememberLazyListState()
+        val headerIndices = remember(sections) {
+            val indices = HashSet<Int>()
+            var index = 0
+            for (section in sections) {
+                indices.add(index)
+                index += 1 + section.apps.size
+            }
+            indices
+        }
+        val peekActive by remember(sections, headerIndices) {
+            derivedStateOf {
+                val first = listState.firstVisibleItemIndex
+                first !in headerIndices && listState.firstVisibleItemScrollOffset > 0
+            }
+        }
+        val softPeek = peekActive
 
         Column(Modifier.fillMaxSize().imePadding()) {
-            DateHeader(
-                look = look,
-                labels = labels,
-                compact = true,
-                showMark = false,
-                modifier = Modifier.padding(start = startPad, end = listEndPad, top = topPad),
-            )
-            SearchField(
-                value = vm.query,
-                onValueChange = vm::updateQuery,
-                look = look,
-                modifier = Modifier.padding(
-                    start = startPad,
-                    end = listEndPad,
-                    top = if (compactHeight) 8.dp else 75.dp,
-                ),
-            )
+            if (plan.showHeader) {
+                DateHeader(
+                    look = look,
+                    labels = labels,
+                    compact = true,
+                    showMark = false,
+                    modifier = Modifier.padding(
+                        start = startPad,
+                        end = listEndPad,
+                        top = plan.headerTopPaddingDp.dp,
+                    ),
+                )
+            }
+            if (plan.showSearch) {
+                SearchField(
+                    value = vm.query,
+                    onValueChange = vm::updateQuery,
+                    look = look,
+                    modifier = Modifier.padding(
+                        start = startPad,
+                        end = listEndPad,
+                        top = plan.searchTopPaddingDp.dp,
+                    ),
+                )
+            }
+            val listGapDp = plan.listTopGapDp + plan.listTopPaddingDp
+            if (listGapDp > 0f) {
+                Spacer(Modifier.height(listGapDp.dp))
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithCache {
-                        val topFade = 18.dp.toPx()
-                        val bottomFade = 26.dp.toPx()
-                        val topStop = if (size.height > 0f) (topFade / size.height).coerceIn(0f, 1f) else 0f
-                        val bottomStop = if (size.height > 0f) {
-                            (1f - bottomFade / size.height).coerceIn(0f, 1f)
-                        } else {
-                            1f
-                        }
-                        val mask = if (topStop <= bottomStop) {
+                        val listHeightDp = if (this.density > 0f) size.height / this.density else 0f
+                        val topFade = plan.topFadeDp + if (softPeek) 8f else 0f
+                        val stops = ListLayoutPolicy.maskStops(
+                            listHeightDp = listHeightDp,
+                            topFadeDp = topFade,
+                            bottomFadeDp = plan.bottomFadeDp,
+                            bottomInsetDp = plan.bottomSafeInsetDp,
+                        )
+                        val mask = if (stops.size >= 2) {
                             Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                topStop to Color.Black,
-                                bottomStop to Color.Black,
-                                1f to Color.Transparent,
+                                *stops.map { stop ->
+                                    stop.position to Color.Black.copy(alpha = stop.alpha)
+                                }.toTypedArray(),
                             )
                         } else {
-                            Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Transparent)
+                            null
                         }
                         onDrawWithContent {
                             drawContent()
-                            drawRect(brush = mask, blendMode = BlendMode.DstIn)
+                            if (mask != null) {
+                                drawRect(brush = mask, blendMode = BlendMode.DstIn)
+                            }
                         }
                     },
             ) {
@@ -125,7 +173,7 @@ fun AllAppsScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = insets.bottom + 28.dp),
+                        contentPadding = PaddingValues(bottom = plan.bottomSafeInsetDp.dp + 28.dp),
                     ) {
                         sections.forEach { section ->
                             item(key = "header-${section.letter}") {
@@ -134,7 +182,10 @@ fun AllAppsScreen(
                                     style = PaperType.sectionLabel(look),
                                     modifier = Modifier
                                         .padding(start = startPad, end = listEndPad)
-                                        .padding(top = 19.8.dp, bottom = 7.6.dp)
+                                        .padding(
+                                            top = plan.sectionHeaderTopPaddingDp.dp,
+                                            bottom = plan.sectionHeaderBottomPaddingDp.dp,
+                                        )
                                         .semantics { heading() },
                                 )
                             }

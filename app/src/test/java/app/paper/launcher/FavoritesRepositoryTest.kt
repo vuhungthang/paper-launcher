@@ -7,6 +7,7 @@ import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.core.FavoritesLoadOutcome
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.FavoritesStorage
+import app.paper.launcher.core.StorageRead
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
 import app.paper.launcher.platform.FileFavoriteStorage
@@ -23,20 +24,22 @@ class FavoritesRepositoryTest {
     private class FakeStorage(
         var primary: String? = null,
         var backup: String? = null,
+        var unreadablePrimary: Boolean = false,
+        var unreadableBackup: Boolean = false,
     ) : FavoritesStorage {
         var writes = 0
         var throwOnRead = false
         var throwOnWrite = false
         var writesBeforeFailure = 0
 
-        override fun readPrimary(): String? {
-            if (throwOnRead) throw IOException("read failure")
-            return primary
+        override fun readPrimary(): StorageRead {
+            if (throwOnRead || unreadablePrimary) return StorageRead.Unreadable
+            return primary?.let { StorageRead.Content(it) } ?: StorageRead.Missing
         }
 
-        override fun readBackup(): String? {
-            if (throwOnRead) throw IOException("read failure")
-            return backup
+        override fun readBackup(): StorageRead {
+            if (throwOnRead || unreadableBackup) return StorageRead.Unreadable
+            return backup?.let { StorageRead.Content(it) } ?: StorageRead.Missing
         }
 
         override fun write(text: String) {
@@ -155,20 +158,78 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun loadOutcome_distinguishesReadFailureFromDamagedDataSoEditsCanRetry() {
-        val storage = FakeStorage(primary = FavoritesCodec.encode(data))
-        storage.throwOnRead = true
+    fun loadOutcome_bothReadsUnreadableThenRecoverWithoutWriting() {
+        val storage = FakeStorage(
+            primary = FavoritesCodec.encode(data),
+            backup = FavoritesCodec.encode(data),
+            unreadablePrimary = true,
+            unreadableBackup = true,
+        )
         val repo = FavoritesRepository(storage)
-        assertEquals(FavoritesLoadOutcome.ReadFailed, repo.loadOutcome())
-        // load() stays safe for callers that only need fallback data.
+        assertEquals(FavoritesLoadOutcome.Unreadable, repo.loadOutcome())
+        assertEquals(0, storage.writes)
+
         val fallback = repo.load()
         assertFalse(fallback.initialized)
         assertTrue(fallback.favorites.isEmpty())
 
-        storage.throwOnRead = false
+        storage.unreadablePrimary = false
+        storage.unreadableBackup = false
         val retried = repo.loadOutcome()
         assertTrue(retried is FavoritesLoadOutcome.Loaded)
-        assertEquals(data, (retried as FavoritesLoadOutcome.Loaded).data)
+        retried as FavoritesLoadOutcome.Loaded
+        assertTrue(retried.storageReadable)
+        assertEquals(data, retried.data)
+        assertEquals(0, storage.writes)
+    }
+
+    @Test
+    fun loadOutcome_primaryUnreadableGoodBackupReadsBackupReadOnlyWithoutHealing() {
+        val backupText = FavoritesCodec.encode(data)
+        val storage = FakeStorage(
+            primary = "unreadable primary text",
+            backup = backupText,
+            unreadablePrimary = true,
+        )
+        val repo = FavoritesRepository(storage)
+        val outcome = repo.loadOutcome() as FavoritesLoadOutcome.Loaded
+        assertEquals(data, outcome.data)
+        assertFalse(outcome.storageReadable)
+        assertEquals(0, storage.writes)
+        assertEquals("unreadable primary text", storage.primary)
+        assertEquals(backupText, storage.backup)
+    }
+
+    @Test
+    fun loadOutcome_primaryValidBackupUnreadableUsesPrimaryReadOnly() {
+        val primaryText = FavoritesCodec.encode(data)
+        val storage = FakeStorage(primary = primaryText, backup = null, unreadableBackup = true)
+        val outcome = FavoritesRepository(storage).loadOutcome() as FavoritesLoadOutcome.Loaded
+        assertEquals(data, outcome.data)
+        assertFalse(outcome.storageReadable)
+        assertEquals(0, storage.writes)
+    }
+
+    @Test
+    fun loadOutcome_firstStartBothMissingIsHealthyUninitialized() {
+        val storage = FakeStorage()
+        val outcome = FavoritesRepository(storage).loadOutcome() as FavoritesLoadOutcome.Loaded
+        assertFalse(outcome.data.initialized)
+        assertTrue(outcome.data.favorites.isEmpty())
+        assertTrue(outcome.storageReadable)
+        assertEquals(0, storage.writes)
+    }
+
+    @Test
+    fun loadOutcome_corruptPrimaryGoodBackupHealsBoth() {
+        val encoded = FavoritesCodec.encode(data)
+        val storage = FakeStorage(primary = "{not valid", backup = encoded)
+        val outcome = FavoritesRepository(storage).loadOutcome() as FavoritesLoadOutcome.Loaded
+        assertEquals(data, outcome.data)
+        assertTrue(outcome.storageReadable)
+        assertEquals(1, storage.writes)
+        assertEquals(encoded, storage.primary)
+        assertEquals(encoded, storage.backup)
     }
 
     @Test
@@ -262,6 +323,29 @@ class FileFavoriteStorageTest {
             overCap.writeBytes(ByteArray(1025) { 'a'.code.toByte() })
             assertNull(FileFavoriteStorage.readCapped(overCap, maxBytes = 1024))
             assertEquals(1025, FileFavoriteStorage.readCapped(overCap, maxBytes = 1025)?.length)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun readStorage_distinguishesMissingContentAndUnreadable() {
+        val dir = Files.createTempDirectory("paper-storage-test").toFile()
+        try {
+            val missing = File(dir, "missing")
+            assertEquals(StorageRead.Missing, FileFavoriteStorage.readStorage(missing))
+
+            val content = File(dir, "content")
+            content.writeText("paper-favorites-v1\ninitialized=1\n")
+            assertEquals(
+                StorageRead.Content("paper-favorites-v1\ninitialized=1\n"),
+                FileFavoriteStorage.readStorage(content),
+            )
+
+            val oversized = File(dir, "oversized")
+            oversized.writeBytes(ByteArray(FileFavoriteStorage.MAX_SAVED_FILE_BYTES + 1) { 'a'.code.toByte() })
+            assertEquals(StorageRead.Unreadable, FileFavoriteStorage.readStorage(oversized))
+            assertEquals(StorageRead.Unreadable, FileFavoriteStorage.readStorage(dir))
         } finally {
             dir.deleteRecursively()
         }

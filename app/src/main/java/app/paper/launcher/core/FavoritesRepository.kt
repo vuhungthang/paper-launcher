@@ -1,33 +1,57 @@
 package app.paper.launcher.core
 
+sealed interface StorageRead {
+    data object Missing : StorageRead
+    data object Unreadable : StorageRead
+    data class Content(val text: String) : StorageRead
+}
+
 interface FavoritesStorage {
-    fun readPrimary(): String?
-    fun readBackup(): String?
+    fun readPrimary(): StorageRead
+    fun readBackup(): StorageRead
     fun write(text: String)
 }
 
 sealed interface FavoritesLoadOutcome {
-    data class Loaded(val data: FavoritesData) : FavoritesLoadOutcome
-    data object ReadFailed : FavoritesLoadOutcome
+    data class Loaded(
+        val data: FavoritesData,
+        val storageReadable: Boolean = true,
+    ) : FavoritesLoadOutcome
+
+    data object Unreadable : FavoritesLoadOutcome
 }
 
 class FavoritesRepository(private val storage: FavoritesStorage) {
     fun loadOutcome(): FavoritesLoadOutcome {
-        var readFailed = false
-        val primaryText = try {
-            storage.readPrimary()
-        } catch (_: Throwable) {
-            readFailed = true
-            null
+        val primaryRead = safeRead { storage.readPrimary() }
+        val backupRead = safeRead { storage.readBackup() }
+
+        if (primaryRead is StorageRead.Missing && backupRead is StorageRead.Missing) {
+            return FavoritesLoadOutcome.Loaded(
+                data = FavoritesData(initialized = false, favorites = emptyList()),
+                storageReadable = true,
+            )
         }
-        val backupText = try {
-            storage.readBackup()
-        } catch (_: Throwable) {
-            readFailed = true
-            null
+        if (primaryRead is StorageRead.Unreadable && backupRead is StorageRead.Unreadable) {
+            return FavoritesLoadOutcome.Unreadable
         }
-        val primary = FavoritesCodec.decode(primaryText)
-        val backup = FavoritesCodec.decode(backupText)
+
+        val primary = FavoritesCodec.decode((primaryRead as? StorageRead.Content)?.text)
+        val backup = FavoritesCodec.decode((backupRead as? StorageRead.Content)?.text)
+
+        val unreadable = primaryRead is StorageRead.Unreadable || backupRead is StorageRead.Unreadable
+        if (unreadable) {
+            val readableData = when {
+                primary is DecodeResult.Valid -> primary.data
+                backup is DecodeResult.Valid -> backup.data
+                else -> null
+            }
+            return if (readableData != null) {
+                FavoritesLoadOutcome.Loaded(data = readableData, storageReadable = false)
+            } else {
+                FavoritesLoadOutcome.Unreadable
+            }
+        }
 
         if (primary is DecodeResult.Valid) {
             if (primary.skippedMalformed) {
@@ -49,13 +73,21 @@ class FavoritesRepository(private val storage: FavoritesStorage) {
             return FavoritesLoadOutcome.Loaded(backup.data)
         }
 
-        if (readFailed) return FavoritesLoadOutcome.ReadFailed
-        return FavoritesLoadOutcome.Loaded(FavoritesData(initialized = false, favorites = emptyList()))
+        return FavoritesLoadOutcome.Loaded(
+            data = FavoritesData(initialized = false, favorites = emptyList()),
+            storageReadable = true,
+        )
+    }
+
+    private fun safeRead(block: () -> StorageRead): StorageRead = try {
+        block()
+    } catch (_: Throwable) {
+        StorageRead.Unreadable
     }
 
     fun load(): FavoritesData = when (val outcome = loadOutcome()) {
         is FavoritesLoadOutcome.Loaded -> outcome.data
-        FavoritesLoadOutcome.ReadFailed -> FavoritesData(initialized = false, favorites = emptyList())
+        FavoritesLoadOutcome.Unreadable -> FavoritesData(initialized = false, favorites = emptyList())
     }
 
     private fun heal(data: FavoritesData) {

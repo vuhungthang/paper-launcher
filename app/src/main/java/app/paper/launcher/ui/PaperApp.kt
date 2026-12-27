@@ -97,19 +97,31 @@ fun PaperApp(vm: LauncherViewModel) {
     }
 
     Box(Modifier.fillMaxSize().paperSurface(look)) {
-        Crossfade(
-            targetState = vm.screen,
-            animationSpec = tween(durationMillis = motionMs, easing = FastOutSlowInEasing),
-            label = "screen",
-        ) { screen ->
-            when (screen) {
-                LauncherScreen.HOME -> HomeScreen(vm, look, labels, Modifier.fillMaxSize())
-                LauncherScreen.ALL_APPS -> AllAppsScreen(vm, look, labels, Modifier.fillMaxSize())
+        val overlayOpen = vm.menuTarget != null || vm.showOptions || vm.picker != null
+        Box(Modifier.fillMaxSize().hideAccessibilityWhen(overlayOpen)) {
+            Crossfade(
+                targetState = vm.screen,
+                animationSpec = tween(durationMillis = motionMs, easing = FastOutSlowInEasing),
+                label = "screen",
+            ) { screen ->
+                when (screen) {
+                    LauncherScreen.HOME -> HomeScreen(vm, look, labels, Modifier.fillMaxSize())
+                    LauncherScreen.ALL_APPS -> AllAppsScreen(vm, look, labels, Modifier.fillMaxSize())
+                }
+            }
+            EdgeAlphabetOverlay(vm, look, motionMs, Modifier.matchParentSize())
+        }
+        val hideMenu = vm.showOptions || vm.picker != null
+        vm.menuTarget?.let {
+            Box(Modifier.fillMaxSize().hideAccessibilityWhen(hideMenu)) {
+                ContextMenuOverlay(vm, look, insets)
             }
         }
-        EdgeAlphabetOverlay(vm, look, motionMs, Modifier.matchParentSize())
-        vm.menuTarget?.let { ContextMenuOverlay(vm, look, insets) }
-        if (vm.showOptions) OptionsOverlay(vm, look, insets)
+        if (vm.showOptions) {
+            Box(Modifier.fillMaxSize().hideAccessibilityWhen(vm.picker != null)) {
+                OptionsOverlay(vm, look, insets)
+            }
+        }
         vm.picker?.let { PickerOverlay(vm, look, insets) }
         vm.message?.let { text ->
             QuietMessage(text, look, Modifier.align(Alignment.BottomCenter))

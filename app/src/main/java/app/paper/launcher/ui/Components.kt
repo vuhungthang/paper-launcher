@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
@@ -93,6 +94,9 @@ fun Modifier.consumePointerEvents(): Modifier = this.pointerInput(Unit) {
         }
     }
 }
+
+fun Modifier.hideAccessibilityWhen(hidden: Boolean): Modifier =
+    if (hidden) clearAndSetSemantics { } else this
 
 @Composable
 fun HandwrittenMark(color: Color, modifier: Modifier = Modifier) {
@@ -260,8 +264,8 @@ fun SmallAction(
                 onClick = onClick,
             )
             .semantics { contentDescription = description ?: text }
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
+            .padding(top = 12.dp, bottom = 12.dp, end = 4.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
         BasicText(
             text = text,

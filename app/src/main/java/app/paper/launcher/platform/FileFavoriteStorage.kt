@@ -2,6 +2,7 @@ package app.paper.launcher.platform
 
 import android.content.Context
 import app.paper.launcher.core.FavoritesStorage
+import app.paper.launcher.core.StorageRead
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -12,9 +13,9 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
     private val primary = File(directory, "favorites.v1")
     private val backup = File(directory, "favorites.v1.bak")
 
-    override fun readPrimary(): String? = readFile(primary)
+    override fun readPrimary(): StorageRead = readStorageFile(primary)
 
-    override fun readBackup(): String? = readFile(backup)
+    override fun readBackup(): StorageRead = readStorageFile(backup)
 
     override fun write(text: String) {
         directory.mkdirs()
@@ -22,11 +23,7 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
         writeAtomic(backup, text)
     }
 
-    private fun readFile(file: File): String? = try {
-        readCapped(file)
-    } catch (_: Throwable) {
-        null
-    }
+    private fun readStorageFile(file: File): StorageRead = readStorage(file)
 
     private fun writeAtomic(file: File, text: String) {
         val temp = File(file.parentFile, file.name + ".tmp")
@@ -49,6 +46,19 @@ class FileFavoriteStorage(context: Context) : FavoritesStorage {
 
     companion object {
         const val MAX_SAVED_FILE_BYTES = 64 * 1024
+
+        fun readStorage(file: File, maxBytes: Int = MAX_SAVED_FILE_BYTES): StorageRead = try {
+            when {
+                !file.exists() -> StorageRead.Missing
+                !file.isFile || maxBytes < 0 || file.length() > maxBytes -> StorageRead.Unreadable
+                else -> {
+                    val text = readCapped(file, maxBytes)
+                    if (text == null) StorageRead.Unreadable else StorageRead.Content(text)
+                }
+            }
+        } catch (_: Throwable) {
+            StorageRead.Unreadable
+        }
 
         fun readCapped(file: File, maxBytes: Int = MAX_SAVED_FILE_BYTES): String? {
             if (maxBytes < 0 || !file.exists() || !file.isFile || file.length() > maxBytes) return null

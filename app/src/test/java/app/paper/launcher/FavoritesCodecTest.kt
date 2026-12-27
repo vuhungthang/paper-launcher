@@ -185,4 +185,50 @@ class FavoritesCodecTest {
         val decoded = FavoritesCodec.decode(FavoritesCodec.encode(data)) as DecodeResult.Valid
         assertEquals(data, decoded.data)
     }
+
+    @Test
+    fun roundTrip_preservesLongComponentIdentifiersVerbatimAndSanitizesLabel() {
+        val longPackage = "com.example.package." + "p".repeat(90)
+        val longActivity = "com.example." + "A".repeat(140)
+        val favorite = Favorite(longPackage, longActivity, "\u202E Phone \n", 0L)
+        val encoded = FavoritesCodec.encode(FavoritesData(true, listOf(favorite)))
+        val decoded = FavoritesCodec.decode(encoded) as DecodeResult.Valid
+        val restored = decoded.data.favorites.single()
+        assertEquals(longPackage, restored.packageName)
+        assertEquals(longActivity, restored.activityName)
+        assertEquals("Phone", restored.label)
+        assertEquals(favorite.key, restored.key)
+        assertFalse(decoded.skippedMalformed)
+    }
+
+    @Test
+    fun decode_rejectsHostileOversizedAndMalformedIdentifiersWithoutTruncating() {
+        val validLine = "favorite=${b64("pkg.ok")}|${b64("Main")}|${b64("Ok")}|0|0"
+        val nextLine = "favorite=${b64("pkg.next")}|${b64("Main")}|${b64("Next")}|0|0"
+        val oversizedActivity = "A".repeat(FavoritesCodec.MAX_IDENTIFIER_CODE_POINTS + 1)
+        val oversizedLine = "favorite=${b64("pkg.big")}|${b64(oversizedActivity)}|${b64("Big")}|0|0"
+        val badPackageLine = "favorite=${b64("pkg\nbad")}|${b64("Main")}|${b64("Bad")}|0|0"
+        val badUtf8 = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(byteArrayOf(0xC3.toByte(), 0x28))
+        val badUtf8Line = "favorite=${b64("pkg.utf")}|$badUtf8|${b64("Utf")}|0|0"
+        val text = "${FavoritesCodec.HEADER}\ninitialized=1\n$validLine\n$oversizedLine\n" +
+            "$badPackageLine\n$badUtf8Line\n$nextLine\n"
+        val decoded = FavoritesCodec.decode(text) as DecodeResult.Valid
+        assertEquals(listOf("pkg.ok", "pkg.next"), decoded.data.favorites.map { it.packageName })
+        assertTrue(decoded.skippedMalformed)
+
+        val encoded = FavoritesCodec.encode(
+            FavoritesData(
+                true,
+                listOf(
+                    Favorite("pkg.big", oversizedActivity, "Big", 0L),
+                    Favorite("pkg.bad", "Bad\nActivity", "Bad", 0L),
+                    Favorite("pkg.ok", "Main", "a".repeat(120), 0L),
+                ),
+            )
+        )
+        val fromEncode = FavoritesCodec.decode(encoded) as DecodeResult.Valid
+        assertEquals(listOf("pkg.ok"), fromEncode.data.favorites.map { it.packageName })
+        assertEquals(100, fromEncode.data.favorites.single().label.length)
+    }
 }

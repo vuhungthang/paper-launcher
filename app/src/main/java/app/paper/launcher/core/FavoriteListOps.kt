@@ -107,4 +107,7 @@ object FavoriteListOps {
         val serial = serialForUser(userId) ?: return favorites
         return removeForPackageUser(favorites, packageName, serial)
     }
+
+    fun resolveReplaceIndex(favorites: List<Favorite>, targetKey: AppKey): Int? =
+        favorites.indexOfFirst { it.key == targetKey }.takeIf { it >= 0 }
 }

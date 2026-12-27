@@ -59,7 +59,7 @@ data class ContextTarget(
 
 sealed interface PickerRequest {
     data object Add : PickerRequest
-    data class Replace(val index: Int) : PickerRequest
+    data class Replace(val key: AppKey) : PickerRequest
 }
 
 private data class StartupInfo(
@@ -122,6 +122,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         private set
 
     private var favoritesLoaded = false
+    private var favoritesWriteBlocked = false
+    private var favoritesStoreUnavailable = false
+    private var favoritesReloadJob: Job? = null
     private val pendingMutations = ArrayDeque<(List<Favorite>) -> List<Favorite>>()
     private val saveQueue = ArrayDeque<FavoritesData>()
     private var saveJob: Job? = null
@@ -174,22 +177,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun loadFavoritesThenStart() {
-        val loaded = withContext(Dispatchers.IO) {
-            var result: FavoritesData? = null
+        val outcome = withContext(Dispatchers.IO) {
+            var result: FavoritesLoadOutcome? = null
             var attempt = 0
             while (attempt < 3 && result == null) {
-                val outcome = runCatching { favoritesRepo.loadOutcome() }.getOrNull()
-                if (outcome is FavoritesLoadOutcome.Loaded) {
-                    result = outcome.data
-                } else {
+                val current = runCatching { favoritesRepo.loadOutcome() }.getOrNull()
+                if (current == null || current is FavoritesLoadOutcome.Unreadable) {
                     attempt++
                     if (attempt < 3) Thread.sleep(50L)
+                } else {
+                    result = current
                 }
             }
-            result ?: FavoritesData(initialized = false, favorites = emptyList())
+            result ?: FavoritesLoadOutcome.Unreadable
         }
-        favorites = loaded.favorites
-        initialized = loaded.initialized
+        when (outcome) {
+            is FavoritesLoadOutcome.Loaded -> {
+                favorites = outcome.data.favorites
+                initialized = outcome.data.initialized
+                favoritesWriteBlocked = !outcome.storageReadable
+                favoritesStoreUnavailable = false
+            }
+
+            FavoritesLoadOutcome.Unreadable -> {
+                favorites = emptyList()
+                initialized = false
+                favoritesWriteBlocked = true
+                favoritesStoreUnavailable = true
+            }
+        }
         favoritesLoaded = true
 
         // Apply edits or removal signals that arrived before the saved list was read.
@@ -207,7 +223,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
             favorites.take(FavoriteListOps.MAX_VISIBLE)
         }
-        if (mutated) persistFavorites(favorites, initialized)
+        if (mutated && !favoritesWriteBlocked && !favoritesStoreUnavailable) {
+            persistFavorites(favorites, initialized)
+        }
 
         val startup = withContext(Dispatchers.IO) {
             val storedStyle = StyleSetting.fromStored(
@@ -321,6 +339,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (alphabetVisible) alphabetVisible = false
         refreshApps()
         refreshMotionScale()
+        reloadFavoritesIfNeeded()
+    }
+
+    private fun reloadFavoritesIfNeeded() {
+        if (!favoritesLoaded || (!favoritesStoreUnavailable && !favoritesWriteBlocked)) return
+        if (favoritesReloadJob?.isActive == true) return
+        favoritesReloadJob = viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { favoritesRepo.loadOutcome() }.getOrNull()
+            }
+            if (outcome is FavoritesLoadOutcome.Loaded && outcome.storageReadable) {
+                favoritesStoreUnavailable = false
+                favoritesWriteBlocked = false
+                favorites = outcome.data.favorites
+                initialized = outcome.data.initialized
+                refreshVisibleFromApps()
+            }
+        }
     }
 
     private fun refreshMotionScale() {
@@ -345,10 +381,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun loadAndApply() {
         val favSnapshot = favorites
-        val needHints = !initialized
+        val needHints = !initialized && !favoritesWriteBlocked
         val computed = withContext(Dispatchers.IO) {
             runCatching {
-                val res = repo.loadApps()
+                val loaded = repo.loadApps()
+                val res = loaded.copy(apps = AppAlphabet.sortPrepared(loaded.apps))
                 val suspended = HashSet<AppKey>()
                 for (fav in favSnapshot) {
                     if (repo.isFavoriteSuspended(fav, res.profiles)) suspended.add(fav.key)
@@ -373,9 +410,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val appsByKey = loadedApps.associateBy { it.key }
 
         val before = favorites
+        val canAutoWrite = !favoritesWriteBlocked && !favoritesStoreUnavailable
         var stored = before
         var defaultsCreated = false
-        if (!initialized && firstLoad) {
+        if (!initialized && firstLoad && canAutoWrite) {
             stored = DefaultFavorites.pick(
                 apps = loadedApps,
                 mainUserSerial = mainUserSerial,
@@ -403,12 +441,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         favorites = resolved
         visibleFavorites = finalVisible
-        if (resolved != before || defaultsCreated) {
+        if (canAutoWrite && (resolved != before || defaultsCreated)) {
             persistFavorites(resolved, initialized)
         }
     }
 
     private fun persistFavorites(list: List<Favorite>, initializedFlag: Boolean) {
+        if (favoritesWriteBlocked || favoritesStoreUnavailable) return
         val data = FavoritesData(initializedFlag, list)
         saveQueue.addLast(data)
         if (saveJob?.isActive != true) {
@@ -433,7 +472,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         favorites = newList
         initialized = true
         refreshVisibleFromApps()
-        persistFavorites(newList, initialized)
+        if (favoritesWriteBlocked || favoritesStoreUnavailable) {
+            if (message != STORAGE_UNAVAILABLE_MESSAGE) {
+                showMessage(STORAGE_UNAVAILABLE_MESSAGE)
+            }
+        } else {
+            persistFavorites(newList, initialized)
+        }
     }
 
     private fun refreshVisibleFromApps() {
@@ -565,8 +610,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
 
             is PickerRequest.Replace -> {
-                val index = request.index
-                if (index !in favorites.indices) {
+                val index = FavoriteListOps.resolveReplaceIndex(favorites, request.key)
+                if (index == null) {
                     closePicker()
                     return
                 }
@@ -695,5 +740,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         const val PREFS_NAME = "paper"
         const val KEY_STYLE = "style"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
+        const val STORAGE_UNAVAILABLE_MESSAGE = "Favorites storage unavailable — changes not saved"
     }
 }

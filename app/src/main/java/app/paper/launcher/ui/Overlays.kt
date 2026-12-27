@@ -4,16 +4,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -34,13 +38,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.paper.launcher.core.AppAlphabet
 import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.FavoriteListOps
+import app.paper.launcher.core.ListLayoutPolicy
+import app.paper.launcher.core.ListScreenKind
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
@@ -67,12 +73,13 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
                 }
                 .paperSurface(look, Offset(0f, sheetTop))
                 .consumePointerEvents()
+                .padding(bottom = insets.bottom)
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = 28.dp + insets.start,
                     end = 28.dp + insets.end,
                     top = 20.dp,
-                    bottom = 20.dp + insets.bottom,
+                    bottom = 20.dp,
                 ),
         ) {
             BasicText(
@@ -112,13 +119,13 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             .paperSurface(look)
             .consumePointerEvents()
             .imePadding()
-            .padding(top = insets.top)
+            .padding(top = insets.top, bottom = insets.bottom)
             .verticalScroll(rememberScrollState())
             .padding(
                 start = 36.6.dp + insets.start,
                 end = 28.dp + insets.end,
                 top = 20.dp,
-                bottom = insets.bottom + 32.dp,
+                bottom = 24.dp,
             ),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -161,7 +168,7 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                 look = look,
                 onUp = { vm.moveFavorite(index, -1) },
                 onDown = { vm.moveFavorite(index, 1) },
-                onReplace = { vm.openPicker(PickerRequest.Replace(index)) },
+                onReplace = { vm.openPicker(PickerRequest.Replace(favorite.key)) },
                 onRemove = { vm.removeFavorite(favorite.key) },
             )
         }
@@ -209,8 +216,8 @@ private fun StyleOption(
                 onClick = onClick,
             )
             .semantics { contentDescription = label }
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
+            .padding(top = 10.dp, bottom = 10.dp, end = 4.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
         BasicText(
             text = label,
@@ -298,65 +305,101 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
     val request = vm.picker ?: return
     val title = when (request) {
         PickerRequest.Add -> "Add favorite"
-        is PickerRequest.Replace -> "Replace ${vm.favorites.getOrNull(request.index)?.displayLabel ?: "favorite"}"
+        is PickerRequest.Replace -> {
+            val label = vm.favorites.firstOrNull { it.key == request.key }?.displayLabel
+            if (label != null) "Replace $label" else "Replace favorite"
+        }
     }
     val favoriteKeys = remember(vm.favorites) { vm.favorites.map { it.key }.toHashSet() }
     val candidates = remember(vm.apps, request, favoriteKeys) {
-        val base = if (request is PickerRequest.Add) vm.apps.filter { it.key !in favoriteKeys } else vm.apps
-        AppAlphabet.sortApps(base)
+        if (request is PickerRequest.Add) vm.apps.filter { it.key !in favoriteKeys } else vm.apps
     }
     val filtered = remember(candidates, vm.pickerQuery) { AppSearch.filter(candidates, vm.pickerQuery) }
+    val density = LocalDensity.current
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .paperSurface(look)
-            .consumePointerEvents()
-            .imePadding(),
+            .consumePointerEvents(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end, top = insets.top + 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicText(
-                text = title,
-                style = PaperType.app(look, 22f).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600)),
-                modifier = Modifier.weight(1f),
+        val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        val availableHeightDp = (maxHeight - imeBottom).coerceAtLeast(0.dp).value
+        val safeBottomInset = if (imeBottom > 0.dp) 0.dp else insets.bottom
+        val fontScale = density.fontScale
+        val plan = remember(availableHeightDp, insets.top, safeBottomInset, fontScale) {
+            ListLayoutPolicy.plan(
+                kind = ListScreenKind.PICKER,
+                availableHeightDp = availableHeightDp,
+                topInsetDp = insets.top.value,
+                bottomInsetDp = safeBottomInset.value,
+                fontScale = fontScale,
             )
-            TextAction("Cancel", look) { vm.closePicker() }
         }
-        SearchField(
-            value = vm.pickerQuery,
-            onValueChange = vm::updatePickerQuery,
-            look = look,
-            modifier = Modifier.padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end, top = 12.dp),
-        )
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = insets.bottom + 24.dp),
-        ) {
-            if (filtered.isEmpty()) {
-                item {
-                    BasicText(
-                        text = if (candidates.isEmpty()) "No more apps to add" else "No apps found",
-                        style = PaperType.secondary(look, 16f),
-                        modifier = Modifier.padding(
+        Column(Modifier.fillMaxSize().imePadding()) {
+            if (plan.showHeader) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
                             start = 36.6.dp + insets.start,
                             end = 24.dp + insets.end,
-                            top = 24.dp,
+                            top = plan.headerTopPaddingDp.dp,
                         ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = title,
+                        style = PaperType.app(look, 22f).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600)),
+                        modifier = Modifier.weight(1f),
                     )
+                    TextAction("Cancel", look) { vm.closePicker() }
                 }
-            } else {
-                items(items = filtered, key = { "${it.key}" }) { app ->
-                    PickerRow(
-                        entry = app,
-                        look = look,
-                        onClick = { vm.chooseForPicker(app) },
-                        modifier = Modifier.padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end),
-                    )
+            }
+            if (plan.showSearch) {
+                SearchField(
+                    value = vm.pickerQuery,
+                    onValueChange = vm::updatePickerQuery,
+                    look = look,
+                    modifier = Modifier.padding(
+                        start = 36.6.dp + insets.start,
+                        end = 24.dp + insets.end,
+                        top = plan.searchTopPaddingDp.dp,
+                    ),
+                )
+            }
+            val listTopPaddingDp = plan.listTopGapDp + plan.listTopPaddingDp
+            if (listTopPaddingDp > 0f) {
+                Spacer(Modifier.height(listTopPaddingDp.dp))
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = plan.bottomSafeInsetDp.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            ) {
+                if (filtered.isEmpty()) {
+                    item {
+                        BasicText(
+                            text = if (candidates.isEmpty()) "No more apps to add" else "No apps found",
+                            style = PaperType.secondary(look, 16f),
+                            modifier = Modifier.padding(
+                                start = 36.6.dp + insets.start,
+                                end = 24.dp + insets.end,
+                                top = 24.dp,
+                            ),
+                        )
+                    }
+                } else {
+                    items(items = filtered, key = { "${it.key}" }) { app ->
+                        PickerRow(
+                            entry = app,
+                            look = look,
+                            onClick = { vm.chooseForPicker(app) },
+                            modifier = Modifier.padding(start = 36.6.dp + insets.start, end = 24.dp + insets.end),
+                        )
+                    }
                 }
             }
         }

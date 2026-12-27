@@ -108,16 +108,24 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   background reach the swipe-up detector and open all apps. When overflowing, the bottom
   system inset is reserved outside the scroll viewport (clear of the gesture bar) and an
   8 dp outer gap clips scrolled rows below the handwritten mark; when everything fits, that
-  inner bottom inset stays inside the viewport and the normal layout does not move. Compact
-  heights use the smaller date and tighter top space so the favorite block ends with a
-  clear gap above the gesture bar without overlapping the date.
+  inner bottom inset stays inside the viewport and the normal portrait layout does not move.
+  Compact heights use the smaller date (3 dp tighter top padding), 48 dp minimum rows and a
+  measured viewport (`HomeCompactLayout`) that ends on a whole row, never cutting a row at
+  rest; overflow still scrolls and shows a quiet bottom `DstIn` fade as the only "more
+  follows" hint. Compact rows keep the last text clear of the gesture bar and the viewport
+  top at least 8 dp below the handwritten mark.
 - All-apps: compact date, quiet inline search, list rows 54.9 dp minimum / Inter 21.4 dp,
-  list starts ~289.8 dp from the top on the reference screen; the top/bottom list fades are
-  an offscreen `DstIn` alpha mask on the list content only, so the paper grain runs
-  through unbroken (no solid band) and content fades smoothly behind the gesture bar while
-  the end-of-list bottom padding keeps the last row fully above it; selecting a section
-  leaves the previous row peeking 38 dp below the fade as a legible faded neighbour (as in
-  p7). Alphabet strip 44.2 dp wide, top 90 dp,
+  list starts ~289.8 dp from the top on the reference screen plus 10 dp search-to-list gap
+  on spacious heights; short heights use a pure `ListLayoutPolicy` that collapses the date
+  header (and compact section heading padding, then search if needed) so at least one full
+  result row stays visible and tappable, including landscape with a 200 dp+ keyboard and
+  320 × 457 dp at 200% font; tiny heights scale the fades instead of drawing a transparent
+  list. The top/bottom fades are an offscreen `DstIn` alpha mask on the list content only,
+  so the paper grain runs through unbroken (no solid band); the bottom fade reaches zero at
+  the gesture-bar top inset, so rows are fully faded before the bar while the end-of-list
+  bottom padding keeps the last row above it. Selecting a section leaves the previous row
+  peeking 38 dp as a legible neighbour with a softer top fade (26 dp while an app row is
+  partially scrolled at the top, as in p7). Alphabet strip 44.2 dp wide, top 90 dp,
   height 735.6 dp on the reference screen, letters 11.4 dp (computed size/centers shrink to
   fit every supported height, including landscape and 320 × 457 dp), selected letter
   16 dp/16.8 dp bold with a faint right-edge thumb disc: accent in Paper, ink + larger +
@@ -192,9 +200,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    empty/uninitialized (home still opens and defaults can re-seed); malformed or unknown
    entry lines and wrong field types inside a valid file are skipped while readable valid
    entries survive; duplicates are dropped; the list is capped at twelve; negative user
-   ids are rejected and skipped; labels are sanitized on encode and decode so they cannot
-   corrupt the file; files without an initialized flag but with readable favorites count
-   as initialized.
+   ids are rejected and skipped. Component package/activity identifiers stay verbatim in
+   both directions (so long class names keep matching across restarts), are limited to
+   1024 code points, and malformed/oversized/non-UTF-8 entries are rejected rather than
+   truncated; only the display label is sanitized/capped on encode and decode; files
+   without an initialized flag but with readable favorites count as initialized.
 4. **Edge alphabet.** A right-edge strip touch area (52 dp wide × the strip's vertical
    bounds, inset by cutout/navigation end insets) starts a scrub; the first touch opens all
    apps and fades the alphabet in (160 ms). Sliding selects letters by vertical position
@@ -206,10 +216,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    letters (including `#`) stay visible in landscape and short 320 × 457 dp screens; the
    same centers drive touch mapping. The all-apps list is one continuous sorted grouped
    list; selecting a letter leaves the previous row peeking 38 dp under the top fade as a
-   legible faded neighbour (about 38/54.9 dp visible, as in p7), and the top/bottom fades
-   mask only list content with `DstIn` so the grain remains unbroken and content fades
-   smoothly behind the gesture bar, with the last row resting fully above the bar at the
-   end; a letter with no apps goes to the nearest following section (or the last earlier
+   legible, slightly softer faded neighbour (26 dp top fade when an app row sits partially
+   at the top, as in p7), and the top/bottom fades mask only list content with `DstIn` so
+   the grain remains unbroken and content fades completely before the gesture bar, with
+   the last row resting fully above the bar at the end; a letter with no apps goes to the
+   nearest following section (or the last earlier
    section if there is none after), never a blank screen; the zero-app case shows "No apps
    found". Releasing leaves the all-apps list open and fades the alphabet out. Sorting/grouping uses `displayLabel` (cleaned label, blank →
    package name): case folded, diacritics stripped, combining and precomposed forms equal,
@@ -289,19 +300,25 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     saves still run; the initial read is enqueued before any save (edits and full-removal
     signals arriving before the read completes are queued as mutations and applied on top
     of the loaded list, so an early edit neither gets lost nor drops the saved list).
-    Read exceptions are distinguished from damaged data (`FavoritesLoadOutcome`) and
-    retried before falling back, so a transient read failure does not get overwritten.
-    App-list reloads catch errors and later reloads still work. Home composes immediately
-    and shows saved favourites (up to six) as soon as the small file read completes while
-    the app list loads separately; a 350-entry catalogue test exercises sorting/grouping and
-    the list is a `LazyColumn`. Rotation keeps state in the ViewModel and cancels in-flight
-    scrubs (`alphabetVisible` is cleared on resume), overlays stay usable and closable,
-    and the old Compose view's gesture exclusion rects are cleared on dispose. At 200% font
-    scaling text sizes scale, rows grow and wrap long names instead of truncating, home
-    favorites/all-apps/menus/panels/pickers all scroll, the options panel reserves the
-    status-bar top inset outside its scroll viewport so scrolled content is clipped below
-    the status bar, the alphabet strip caps its own size to the available height, and
-    compact heights reduce top spacing.
+    Storage reads distinguish missing, unreadable and corrupt (`StorageRead` /
+    `FavoritesLoadOutcome`): retries exhausted on an unreadable store leave Home usable
+    with no automatic writes or defaults, and a later successful read (on resume or next
+    start) restores the stored favorites. Explicit edits while writes are blocked stay in
+    memory only and show a quiet "changes not saved" message; they are never written over
+    the unreadable store. App-list keys are computed once on the background load, sorted
+    once, and filtered by key; app-list reloads catch errors and later reloads still work.
+    Home composes immediately and shows saved favourites (up to six) as soon as the small
+    file read completes while the app list loads separately; a 350-entry catalogue test
+    exercises sorting/grouping and the list is a `LazyColumn`. Rotation keeps state in the
+    ViewModel and cancels in-flight scrubs (`alphabetVisible` is cleared on resume),
+    overlays stay usable and closable, and the old Compose view's gesture exclusion rects
+    are cleared on dispose. At 200% font scaling text sizes scale, rows grow and wrap long
+    names instead of truncating, home favorites/all-apps/menus/panels/pickers all scroll,
+    the options panel reserves both status-bar and bottom insets outside its scroll
+    viewport (with a 24 dp inner end gap), the picker and context menu reserve the bottom
+    inset outside their scrolling viewport, the alphabet strip caps its own size to the
+    available height, compact heights collapse optional headers, and the options-panel
+    first controls align with the names above while keeping 48 dp targets.
 12. **Accessibility.** Minimum 48 dp touch targets throughout (favorite rows 50.3 dp,
     all-apps rows 54.9 dp, alphabet touch area 52 dp wide, search/clear/panel/picker/menu
     actions ≥48 dp). Every clickable/actionable node carries its label/content description
@@ -315,7 +332,9 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
     long-press actions through `combinedClickable`'s long-click action plus the custom
     options action. The decorative mark is a plain Canvas with no semantics (skipped), and
     the visual alphabet strip is hidden from accessibility while the list itself scrolls.
-    Body text contrast is ≥4.5:1 in all looks.
+    While a menu, options panel or picker is open, everything beneath it is hidden from
+    accessibility with `clearAndSetSemantics {}` only for that time (no touch changes and
+    no screen remounts, so scroll positions stay). Body text contrast is ≥4.5:1 in all looks.
 
 ## Edge alphabet and gesture navigation: exact working area
 
@@ -453,13 +472,15 @@ APK:
 - **Favorites file format** (`FavoritesCodec`, versioned `paper-favorites-v1`): header line,
   `initialized=0|1`, one `favorite=<urlsafe-base64 package>|<base64 activity>|<base64
   label>|<userSerial>|<0|1 system>` line each. Base64 keeps labels with any characters from
-  breaking the line format; labels and identifiers are sanitized on encode and decode.
-  Empty/null files, wrong headers and JSON/random content are invalid (home opens with
-  backup or empty/uninitialized data). Inside a valid file, unknown lines, malformed
-  favorite lines, negative user ids and malformed initialized values are skipped without
-  throwing; readable valid favorites survive; duplicate keys are dropped; the stored list
-  is capped at twelve. A file with usable favorites but a missing initialized flag counts
-  as initialized so defaults never overwrite it.
+  breaking the line format; component package/activity identifiers are stored verbatim
+  (validated, ≤1024 code points, strict UTF-8) and only display labels are sanitized.
+  Malformed/oversized identifiers, invalid UTF-8 and malformed lines are skipped rather
+  than truncated. Empty/null files, wrong headers and JSON/random content are invalid
+  (home opens with backup or empty/uninitialized data). Inside a valid file, unknown lines,
+  malformed favorite lines, negative user ids and malformed initialized values are skipped
+  without throwing; readable valid favorites survive; duplicate keys are dropped; the
+  stored list is capped at twelve. A file with usable favorites but a missing initialized
+  flag counts as initialized so defaults never overwrite it.
 - **Six visible, twelve stored**: `FavoritesReconciler` shows at most six favorites in
   stored order and puts missing, unavailable, updating, suspended and overflow entries in
   `hidden` — never in `removed` unless a confirmed removal key was supplied.
@@ -473,15 +494,18 @@ APK:
   the launcher was not running stays saved and hidden.
 - **Atomic + dual copy**: writes go to a temp file, `fd.sync()`, then atomic move
   (`Files.move(..., ATOMIC_MOVE)` with fallback) to the primary and again to the backup.
-  Reads are capped at 64 KiB per file; an oversized or unreadable file is treated as
-  missing so the backup or safe empty fallback is used. Reads try primary then backup;
-  recovery from backup (or a cleaned partial primary) heals both copies. When a partial
-  primary has fewer readable favorites than a valid backup, the more complete backup is
-  chosen and written to both; when the partial primary has at least as many, it wins and is
-  written to both. Storage errors are caught. A valid clean empty primary is preferred over
-  an old backup so removed favorites are not resurrected. Read failures are reported as
-  `FavoritesLoadOutcome.ReadFailed` and retried three times before a safe empty fallback;
-  save exceptions are contained per queued save.
+  Reads are capped at 64 KiB per file and distinguish missing (`StorageRead.Missing`),
+  unreadable/oversized (`StorageRead.Unreadable`) and content. Both missing is a healthy
+  first start; corrupt primary with a good backup heals both; a good backup/primary beside
+  an unreadable copy is loaded read-only without healing. Both unreadable returns
+  `FavoritesLoadOutcome.Unreadable`: the ViewModel retries three times, leaves Home usable,
+  writes nothing automatically and creates no defaults; a later successful read (resume or
+  next start) restores the real favorites. Explicit edits in that state stay in memory
+  only and show a quiet message. When a partial primary has fewer readable favorites than
+  a valid backup, the more complete backup is chosen and written to both; when the partial
+  primary has at least as many, it wins and is written to both. Storage errors are caught;
+  a valid clean empty primary is preferred over an old backup so removed favorites are not
+  resurrected; save exceptions are contained per queued save.
 - **Launch failure**: `LauncherApps.startMainActivity` failures (gone, disabled, paused
   profile, `ActivityNotFoundException`, `SecurityException`, etc.) are caught; a quiet
   message ("Couldn't open <name>") appears for ~2.6 s and the list refreshes; nothing
@@ -505,10 +529,13 @@ app/src/main/java/app/paper/launcher/
     DefaultFavorites.kt             first-run defaults: resolved hints + static fallback
     FavoriteListOps.kt              visible cap 6, stored bound 12, add/remove/replace/move/
                                     toggle, full-removal package+user removal
-    FavoritesCodec.kt               tolerant versioned Base64 line codec (cap 12, sanitizes)
-    FavoritesRepository.kt          primary/backup fallback + more-complete-copy healing
+    FavoritesCodec.kt               tolerant versioned Base64 line codec (cap 12, verbatim
+                                    identifiers, sanitized labels, strict validation)
+    FavoritesRepository.kt          missing/unreadable/corrupt states, primary/backup
+                                    fallback + more-complete-copy healing
     FavoritesReconciler.kt          visible / hidden in place / confirmed full removal
-    HomeMetrics.kt                  home reference metrics (561.6–561.8 dp as computed)
+    HomeCompactLayout.kt            compact-height whole-row viewport planning
+    ListLayoutPolicy.kt             short-screen header/search collapse, fades and mask stops
     HomeGestures.kt                 favorites-overflow scroll policy, edge/swipe threshold,
                                     long-press movement cancellation
     AccessibilityLabels.kt          row/date accessibility label composition
@@ -534,22 +561,23 @@ app/src/main/java/app/paper/launcher/
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 114 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 131 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (114 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (131 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
   includes weekday and month-day.
-- `AppAlphabetTest` (12): normalization incl. combining Éclair and Vietnamese, sorting,
+- `AppAlphabetTest` (13): normalization incl. combining Éclair and Vietnamese, sorting,
   section grouping/order, exam set (Apple, Éclair precomposed/combining, Đào, Đèn, Äpfel,
   3M, #tag, emoji, Греция, 日本語, blank-label package fallback, two Notes), `#` group,
   stable order, strip letters, nearest-section fallback, 350-app catalogue, geometry,
   drawn-center touch mapping, strip layout fits landscape 914×411 dp and short 320×457 dp
-  (with and without `#`).
+  (with and without `#`), and precomputed-key/single-sort/filter equality with the legacy
+  behavior on a mixed Vietnamese/`#`/emoji/locale/label-change list.
 - `AppIdentityTest` (5): same label different packages, same package two launcher entries,
   same package/activity in two users, key identity, uninstall offered only when system
   state is known and the app is not a system app.
@@ -569,31 +597,44 @@ variant, JUnit 4):
 - `EdgeStripGeometryTest` (2): touch area and full exclusion rect are identical,
   clamped fallback shares left/right/bottom and stays inside touch and is clamped to touch
   height, end inset shifts both.
-- `FavoriteListOpsTest` (8): six-visible cap, hidden favorite does not block adding,
+- `FavoriteListOpsTest` (9): six-visible cap, hidden favorite does not block adding,
   toggle/full semantics, stored bound 12 prunes only hidden never visible, remove/move,
-  replace/dedupe, package+user removal, full-removal no-op when user id is absent/unknown.
-- `FavoritesCodecTest` (15): round-trip, empty list, missing/blank/wrong-type/truncated
+  replace/dedupe, package+user removal, full-removal no-op when user id is absent/unknown,
+  and key-based replace resolution survives an earlier favorite being removed.
+- `FavoritesCodecTest` (17): round-trip, empty list, missing/blank/wrong-type/truncated
   header invalid, truncated files keep earlier readable entries, unknown/malformed lines
   skipped, negative user ids rejected, dirty labels cleaned without corrupting lines,
   wrong initialized type, CRLF, dedupe/cap at 12, over-six kept up to stored bound,
-  initialized flag.
+  initialized flag, long verbatim component identifiers over 100 characters, and hostile
+  oversized/malformed/non-UTF-8 identifier rejection without truncation.
 - `FavoritesReconcilerTest` (7): refreshed visible order, missing hidden in place and
   returns, unavailable/updating/suspended hidden not lost, at most six visible with
   overflow hidden then returning, confirmed full removal removes only that favorite, work
   serial matching, empty.
-- `FileFavoriteStorageTest` (1): capped file read accepts a bounded file (including exact
-  64 KiB), rejects a file over 64 KiB and respects a smaller test cap.
-- `FavoritesRepositoryTest` (15): missing storage, save/load, wrong-type primary fallback +
+- `FileFavoriteStorageTest` (2): capped file read accepts a bounded file (including exact
+  64 KiB), rejects a file over 64 KiB and respects a smaller test cap; storage read states
+  distinguish missing, content, oversized and directory/unreadable.
+- `FavoritesRepositoryTest` (19): missing storage, save/load, wrong-type primary fallback +
   heal, truncated primary fallback, partial primary with a more complete backup prefers the
   backup and heals both, partial primary richer than backup keeps primary and heals backup,
   clean empty primary not overwritten, both damaged, missing primary, throwing read then
-  later load works, read-failure outcome retry, save exception then later save works, clamp
-  at 12 and keep hidden entries, drops negative user ids, edit sequence persists across
-  instances.
+  later load works, both-unreadable retry/recovery without writes, primary unreadable with
+  good backup read-only, primary valid with unreadable backup read-only, first start both
+  missing, corrupt primary with good backup heals, save exception then later save works,
+  clamp at 12 and keep hidden entries, drops negative user ids, edit sequence persists
+  across instances.
 - `HomeGesturesTest` (4): favorites scroll enabled only for known positive overflow, edge
   zone exclusion and upward threshold for the home swipe-up detector, long-press movement
   cancellation beyond touch slop in any direction, normal-layout padding unchanged and
   overflow padding reserving the bottom inset outside the scroll viewport plus top gap.
+- `HomeCompactLayoutTest` (3): landscape 275 dp/six favorites shows five whole rows with
+  overflow, short 320×457-like area shows six whole rows, and every viewport lands on a
+  whole-row boundary with the top gap.
+- `ListLayoutPolicyTest` (5): all-apps and picker collapse their optional header (and
+  compact section headings/search) for landscape 914×411 dp with 200/250/300 dp keyboards
+  while keeping one full row, short 320×457 dp at 200% font, spacious 10 dp search-list
+  gap and full fades, tiny heights never negative or transparent, and mask stops stay
+  monotonic/visible and reach zero at the gesture-bar inset.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
 - `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents
@@ -610,18 +651,26 @@ the Pixel 7 in the later device step:
 
 - Real rendering of the four looks against the design PNGs: date line pitch/mark top,
   label widths, calibrated grain mean/std/median, aligned grain on overlays with no seam,
-  all-apps `DstIn` fades and 38 dp faded-neighbour peek, plus smooth fade behind the
-  gesture bar with the last all-apps row above it.
+  10 dp spacious all-apps search-list gap, softer 26 dp previous-row peek, all-apps `DstIn`
+  fades reaching zero at the gesture bar with the last row above it, and options-panel
+  first-control left alignment (Up/Mono) with 48 dp targets.
+- Short all-apps/picker layouts with the keyboard open in landscape and 320×457 dp at
+  200% font, compact section heading/picker header collapse, and the options/menu/picker
+  bottom inset clipping outside their scrolling viewports.
 - Gesture navigation behaviour with the full-strip exclusion rectangle (the documented
   home-activity exemption from the 200 dp cap and the fallback bottom-200 dp clamp),
   vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
 - Alphabet strip fit and touch centers in landscape and short 320×457 dp screens, options
   panel favorite-action wrapping at 200% font, and long-press cancellation on a slow
   horizontal swipe versus still press/swipe-up/tap/edge scrub.
-- Home compact-height spacing, gesture-bar clearance (including 200% font overflow), and
-  the clear gap below the handwritten mark when favorites are scrolled.
-- Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions, 200% font
-  scaling, rotation, small-screen and landscape/multi-window layouts, cutout insets.
+- Home compact-height whole-row viewports, overflow bottom-fade hint, gesture-bar
+  clearance (including 200% font), and the clear gap below the handwritten mark when
+  favorites are scrolled.
+- Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions including
+  hidden-underlay semantics while overlays are open, 200% font scaling, rotation,
+  small-screen and landscape/multi-window layouts, cutout insets.
+- Real read-failure storage states (permissions/IO errors) and recovery across resume or
+  restart; explicit edits while reads fail remaining in memory and unfused with storage.
 - Live package install/remove/update/disable/suspend broadcasts, paused work profile,
   full-removal `EXTRA_USER_HANDLE` matching on device, work-profile launch/app info, and
   the `ACTION_DELETE` + `EXTRA_USER` system dialog on an emulated work profile.

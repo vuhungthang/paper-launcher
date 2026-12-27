@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -32,9 +39,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.DateLabels
+import app.paper.launcher.core.HomeCompactLayout
 import app.paper.launcher.core.HomeGestures
 import app.paper.launcher.core.HomeMetrics
+import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.model.AppEntry
+import app.paper.launcher.model.Favorite
 import kotlin.math.abs
 
 @Composable
@@ -48,7 +58,7 @@ fun HomeScreen(
     val insets = rememberInsets()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
-        val topPad = if (compactHeight) insets.top + 8.dp else maxOf(128.2.dp, insets.top + 48.dp)
+        val topPad = if (compactHeight) insets.top + 3.dp else maxOf(128.2.dp, insets.top + 48.dp)
         val startPad = HomeMetrics.LEFT_MARGIN_DP.dp + insets.start
         val endPad = 60.dp + insets.end
         val edgeZonePx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
@@ -60,6 +70,7 @@ fun HomeScreen(
             bottomInsetDp = insets.bottom.value,
             bottomGapDp = HomeMetrics.BOTTOM_GAP_DP,
         )
+        val visibleFavorites = vm.visibleFavorites
 
         Box(
             modifier = Modifier
@@ -158,40 +169,108 @@ fun HomeScreen(
                     ),
                     modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                 )
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                top = favoritesPadding.outerTopDp.dp,
-                                bottom = favoritesPadding.outerBottomDp.dp,
+                if (!compactHeight) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    top = favoritesPadding.outerTopDp.dp,
+                                    bottom = favoritesPadding.outerBottomDp.dp,
+                                )
+                                .verticalScroll(favoritesScroll, enabled = favoritesScrollEnabled)
+                                .padding(
+                                    start = startPad,
+                                    end = endPad,
+                                    top = 12.dp,
+                                    bottom = favoritesPadding.innerBottomDp.dp,
+                                ),
+                            verticalArrangement = Arrangement.Bottom,
+                        ) {
+                            FavoritesContent(
+                                vm = vm,
+                                look = look,
+                                visible = visibleFavorites,
+                                compactRows = false,
                             )
-                            .verticalScroll(favoritesScroll, enabled = favoritesScrollEnabled)
-                            .padding(
-                                start = startPad,
-                                end = endPad,
-                                top = 12.dp,
-                                bottom = favoritesPadding.innerBottomDp.dp,
-                            ),
-                        verticalArrangement = Arrangement.Bottom,
-                    ) {
-                        val visible = vm.visibleFavorites
-                        if (visible.isEmpty()) {
+                        }
+                    }
+                } else if (visibleFavorites.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = insets.bottom)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = startPad, end = endPad, top = HomeCompactLayout.TOP_GAP_DP.dp),
+                            verticalArrangement = Arrangement.Bottom,
+                        ) {
                             if (vm.appsLoaded && vm.favorites.isEmpty()) {
                                 BasicText(
                                     text = "Long press empty space to add favorites",
                                     style = PaperType.secondary(look, 16f),
                                 )
                             }
+                        }
+                    }
+                } else {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val plan = HomeCompactLayout.plan(
+                            availableHeightDp = maxHeight.value,
+                            bottomInsetDp = insets.bottom.value,
+                            visibleCount = visibleFavorites.size,
+                        )
+                        val hintFade = if (plan.overflow) {
+                            Modifier
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithCache {
+                                    val heightDp = if (this.density > 0f) size.height / this.density else 0f
+                                    val stops = ListLayoutPolicy.maskStops(
+                                        listHeightDp = heightDp,
+                                        topFadeDp = 0f,
+                                        bottomFadeDp = 20f,
+                                        bottomInsetDp = 0f,
+                                    )
+                                    val mask = if (stops.size >= 2) {
+                                        Brush.verticalGradient(
+                                            *stops.map { stop ->
+                                                stop.position to Color.Black.copy(alpha = stop.alpha)
+                                            }.toTypedArray(),
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    onDrawWithContent {
+                                        drawContent()
+                                        if (mask != null) {
+                                            drawRect(brush = mask, blendMode = BlendMode.DstIn)
+                                        }
+                                    }
+                                }
                         } else {
-                            visible.forEach { favorite ->
-                                val entry = favorite.toAppEntry(isWork = favorite.userSerial != vm.mainUserSerial)
-                                FavoriteRow(
-                                    entry = entry,
-                                    isWork = entry.isWorkProfile,
+                            Modifier
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(bottom = insets.bottom)
+                                .height(plan.viewportHeightDp.dp)
+                                .then(hintFade)
+                                .verticalScroll(favoritesScroll, enabled = plan.overflow),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = startPad,
+                                        end = endPad,
+                                        bottom = if (plan.overflow) 12.dp else 0.dp,
+                                    ),
+                            ) {
+                                FavoritesContent(
+                                    vm = vm,
                                     look = look,
-                                    onClick = { vm.launch(entry) },
-                                    onLongClick = { vm.openMenu(ContextTarget(entry)) },
+                                    visible = visibleFavorites,
+                                    compactRows = true,
                                 )
                             }
                         }
@@ -202,12 +281,42 @@ fun HomeScreen(
     }
 }
 
+@Composable
+private fun FavoritesContent(
+    vm: LauncherViewModel,
+    look: PaperLook,
+    visible: List<Favorite>,
+    compactRows: Boolean,
+) {
+    if (visible.isEmpty()) {
+        if (vm.appsLoaded && vm.favorites.isEmpty()) {
+            BasicText(
+                text = "Long press empty space to add favorites",
+                style = PaperType.secondary(look, 16f),
+            )
+        }
+        return
+    }
+    visible.forEach { favorite ->
+        val entry = favorite.toAppEntry(isWork = favorite.userSerial != vm.mainUserSerial)
+        FavoriteRow(
+            entry = entry,
+            isWork = entry.isWorkProfile,
+            look = look,
+            minHeightDp = if (compactRows) HomeCompactLayout.ROW_HEIGHT_DP else HomeMetrics.ROW_HEIGHT_DP,
+            onClick = { vm.launch(entry) },
+            onLongClick = { vm.openMenu(ContextTarget(entry)) },
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoriteRow(
     entry: AppEntry,
     isWork: Boolean,
     look: PaperLook,
+    minHeightDp: Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -215,7 +324,7 @@ private fun FavoriteRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = HomeMetrics.ROW_HEIGHT_DP.dp)
+            .heightIn(min = minHeightDp.dp)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
