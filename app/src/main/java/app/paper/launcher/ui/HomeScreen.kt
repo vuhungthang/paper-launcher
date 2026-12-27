@@ -1,10 +1,10 @@
 package app.paper.launcher.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,25 +72,59 @@ fun HomeScreen(
                         },
                     )
                 }
-                .pointerInput(vm) {
-                    detectTapGestures(onLongPress = { vm.openOptions() })
-                }
                 .pointerInput(vm, edgeZonePx, swipeThresholdPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (HomeGestures.isInEdgeZone(down.position.x, size.width, edgeZonePx)) {
                             return@awaitEachGesture
                         }
+                        val touchSlop = viewConfiguration.touchSlop
+                        val longPressDeadline = SystemClock.uptimeMillis() + viewConfiguration.longPressTimeoutMillis
                         var totalDy = 0f
                         var passedSlop = false
+                        var longPressEligible = !down.isConsumed
+                        var longPressFired = false
                         try {
                             while (true) {
-                                val event = awaitPointerEvent()
+                                val event = if (longPressEligible && !longPressFired) {
+                                    val remaining = longPressDeadline - SystemClock.uptimeMillis()
+                                    if (remaining <= 0L) {
+                                        longPressEligible = false
+                                        longPressFired = true
+                                        vm.openOptions()
+                                        continue
+                                    }
+                                    val awaited = withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                                    if (awaited == null) {
+                                        longPressEligible = false
+                                        longPressFired = true
+                                        vm.openOptions()
+                                        continue
+                                    }
+                                    awaited
+                                } else {
+                                    awaitPointerEvent()
+                                }
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) break
+                                if (longPressEligible &&
+                                    HomeGestures.movedBeyondSlop(
+                                        down.position.x,
+                                        down.position.y,
+                                        change.position.x,
+                                        change.position.y,
+                                        touchSlop,
+                                    )
+                                ) {
+                                    longPressEligible = false
+                                }
+                                if (longPressFired) {
+                                    change.consume()
+                                    continue
+                                }
                                 if (change.isConsumed) break
                                 totalDy += change.position.y - change.previousPosition.y
-                                if (!passedSlop && abs(totalDy) > viewConfiguration.touchSlop) {
+                                if (!passedSlop && abs(totalDy) > touchSlop) {
                                     passedSlop = true
                                 }
                                 if (passedSlop && totalDy < 0f) change.consume()

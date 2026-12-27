@@ -238,15 +238,88 @@ class AppAlphabetTest {
     }
 
     @Test
-    fun letterStripGeometry_mapsAndClamps() {
+    fun letterStripGeometry_mapsByDrawnCentersAndClamps() {
         val letters = ('A'..'Z').toList()
-        assertEquals('A', LetterStripGeometry.letterAt(0f, 100f, 500f, letters))
-        assertEquals('A', LetterStripGeometry.letterAt(-50f, 100f, 500f, letters))
-        assertEquals('Z', LetterStripGeometry.letterAt(600f, 100f, 500f, letters))
-        assertEquals('Z', LetterStripGeometry.letterAt(10_000f, 100f, 500f, letters))
-        assertEquals('M', LetterStripGeometry.letterAt(100f + 500f * 12f / 25f, 100f, 500f, letters))
-        assertEquals('X', LetterStripGeometry.letterAt(0f, 0f, 100f, listOf('X')))
-        assertEquals('A', LetterStripGeometry.letterAt(0f, 0f, 100f, emptyList()))
-        assertEquals('A', LetterStripGeometry.letterAt(50f, 0f, 0f, letters))
+        val layout = LetterStripGeometry.layout(
+            stripHeightDp = 735.6f,
+            letters = letters,
+            selectedIndex = 12,
+            maxLetterDp = 11.4f,
+            maxSelectedDp = 16f,
+        )
+        assertEquals('A', layout.letterAt(-100f, letters))
+        assertEquals('Z', layout.letterAt(1000f, letters))
+        letters.indices.forEach { index ->
+            assertEquals(letters[index], layout.letterAt(layout.centersDp[index], letters))
+        }
+        val midpoint = (layout.centersDp[12] + layout.centersDp[13]) / 2f
+        assertEquals('M', layout.letterAt(midpoint - 0.1f, letters))
+        assertEquals('N', layout.letterAt(midpoint + 0.1f, letters))
+        assertEquals('A', layout.letterAt(0f, emptyList()))
+        assertEquals('X', layout.letterAt(0f, listOf('X')))
+    }
+
+    @Test
+    fun letterStripLayout_fitsLandscapeAndShort320dpScreens() {
+        val letters = ('A'..'Z').toList()
+        val withOther = listOf('#') + letters
+        val landscapeStripDp = 411f - 2f * (24f + 24f)
+        val short320StripDp = 457f - 2f * (24f + 24f)
+
+        val landscape = LetterStripGeometry.layout(
+            stripHeightDp = landscapeStripDp,
+            letters = letters,
+            selectedIndex = 12,
+            maxLetterDp = 11.4f,
+            maxSelectedDp = 16f,
+        )
+        val short320 = LetterStripGeometry.layout(
+            stripHeightDp = short320StripDp,
+            letters = letters,
+            selectedIndex = 12,
+            maxLetterDp = 11.4f,
+            maxSelectedDp = 16f,
+        )
+        assertTrue("landscape should shrink letters", landscape.baseLetterDp < 11.4f)
+        assertStripFits(landscape, landscapeStripDp, letters, 12)
+        assertStripFits(short320, short320StripDp, letters, 12)
+
+        for ((height, list) in listOf(
+            landscapeStripDp to letters,
+            landscapeStripDp to withOther,
+            short320StripDp to letters,
+            short320StripDp to withOther,
+        )) {
+            val layout = LetterStripGeometry.layout(
+                stripHeightDp = height,
+                letters = list,
+                selectedIndex = 12,
+                maxLetterDp = 11.4f,
+                maxSelectedDp = 16f,
+            )
+            assertStripFits(layout, height, list, 12)
+        }
+    }
+
+    private fun assertStripFits(
+        layout: LetterStripGeometry.StripLayout,
+        stripHeightDp: Float,
+        letters: List<Char>,
+        selectedIndex: Int,
+    ) {
+        val usable = stripHeightDp - 2f * LetterStripGeometry.PAD_DP
+        val total = (letters.size - 1) * layout.baseLetterDp + layout.selectedLetterDp
+        assertTrue("letters overflow strip: $total > $usable", total <= usable + 0.001f)
+        assertEquals(letters.size, layout.centersDp.size)
+        var previous = -Float.MAX_VALUE
+        letters.indices.forEach { index ->
+            val height = if (index == selectedIndex) layout.selectedLetterDp else layout.baseLetterDp
+            val center = layout.centersDp[index]
+            assertTrue(center - height / 2f >= LetterStripGeometry.PAD_DP - 0.01f)
+            assertTrue(center + height / 2f <= stripHeightDp - LetterStripGeometry.PAD_DP + 0.01f)
+            assertTrue(center > previous)
+            previous = center
+            assertEquals(letters[index], layout.letterAt(center, letters))
+        }
     }
 }

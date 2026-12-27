@@ -1,6 +1,5 @@
 package app.paper.launcher.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,9 +25,15 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,13 +54,18 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
     val systemStateKnown = vm.isSystemStateKnown(entry)
     val canUninstall = vm.canOfferUninstall(entry)
 
+    var sheetTop by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize()) {
         ScrimTap(onDismiss = vm::closeMenu, modifier = Modifier.fillMaxSize())
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(look.background)
+                .onGloballyPositioned { coordinates ->
+                    val top = coordinates.positionInRoot().y
+                    if (top != sheetTop) sheetTop = top
+                }
+                .paperSurface(look, Offset(0f, sheetTop))
                 .consumePointerEvents()
                 .verticalScroll(rememberScrollState())
                 .padding(
@@ -99,7 +109,7 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(look.background)
+            .paperSurface(look)
             .consumePointerEvents()
             .imePadding()
             .padding(top = insets.top)
@@ -249,32 +259,36 @@ private fun FavoriteEditRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            SmallAction(
-                text = "Up",
-                look = look,
-                enabled = index > 0,
-                description = "Move ${favorite.displayLabel} up",
-                onClick = onUp,
-            )
-            SmallAction(
-                text = "Down",
-                look = look,
-                enabled = index < count - 1,
-                description = "Move ${favorite.displayLabel} down",
-                onClick = onDown,
-            )
-            SmallAction(
-                text = "Replace",
-                look = look,
-                description = "Replace ${favorite.displayLabel}",
-                onClick = onReplace,
-            )
-            SmallAction(
-                text = "Remove",
-                look = look,
-                description = "Remove ${favorite.displayLabel}",
-                onClick = onRemove,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallAction(
+                    text = "Up",
+                    look = look,
+                    enabled = index > 0,
+                    description = "Move ${favorite.displayLabel} up",
+                    onClick = onUp,
+                )
+                SmallAction(
+                    text = "Down",
+                    look = look,
+                    enabled = index < count - 1,
+                    description = "Move ${favorite.displayLabel} down",
+                    onClick = onDown,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallAction(
+                    text = "Replace",
+                    look = look,
+                    description = "Replace ${favorite.displayLabel}",
+                    onClick = onReplace,
+                )
+                SmallAction(
+                    text = "Remove",
+                    look = look,
+                    description = "Remove ${favorite.displayLabel}",
+                    onClick = onRemove,
+                )
+            }
         }
     }
 }
@@ -296,7 +310,7 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(look.background)
+            .paperSurface(look)
             .consumePointerEvents()
             .imePadding(),
     ) {

@@ -6,6 +6,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.paper.launcher.R
@@ -132,13 +133,24 @@ object PaperFonts {
 }
 
 object PaperType {
+    private val dateLineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None,
+        mode = LineHeightStyle.Mode.Fixed,
+    )
+
+    // 1.14em at 35.1sp is 105.04px at 420dpi; Compose rounds line boxes up, so trim
+    // 0.02sp to keep the home date at the design's 105px line box.
+    private fun dateLineHeight(size: Float) = (size * 1.14f - 0.02f).sp
+
     fun date(look: PaperLook, compact: Boolean): TextStyle {
         val size = if (compact) 29.0f else 35.1f
         return TextStyle(
             fontFamily = PaperFonts.Newsreader,
             fontWeight = FontWeight(look.dateWeight),
             fontSize = size.sp,
-            lineHeight = (size * 1.14f).sp,
+            lineHeight = dateLineHeight(size),
+            lineHeightStyle = dateLineHeightStyle,
             letterSpacing = (-0.01f).em,
             color = look.ink,
         )
@@ -149,7 +161,8 @@ object PaperType {
         fontWeight = FontWeight(400),
         fontStyle = FontStyle.Italic,
         fontSize = size.sp,
-        lineHeight = (size * 1.14f).sp,
+        lineHeight = dateLineHeight(size),
+        lineHeightStyle = dateLineHeightStyle,
         letterSpacing = (-0.01f).em,
         color = look.ink,
     )

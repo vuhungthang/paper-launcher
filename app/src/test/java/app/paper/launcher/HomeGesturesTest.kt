@@ -23,4 +23,12 @@ class HomeGesturesTest {
         assertFalse(HomeGestures.isSwipeUp(-45f, thresholdPx = 46f))
         assertFalse(HomeGestures.isSwipeUp(46f, thresholdPx = 46f))
     }
+
+    @Test
+    fun longPressMovementCancelsInAnyDirectionBeyondSlop() {
+        assertFalse(HomeGestures.movedBeyondSlop(300f, 800f, 340f, 800f, 48f))
+        assertTrue(HomeGestures.movedBeyondSlop(300f, 800f, 400f, 800f, 48f))
+        assertTrue(HomeGestures.movedBeyondSlop(300f, 800f, 300f, 730f, 48f))
+        assertFalse(HomeGestures.movedBeyondSlop(300f, 800f, 300f, 800f, 48f))
+    }
 }

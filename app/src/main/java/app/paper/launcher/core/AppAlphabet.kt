@@ -82,12 +82,58 @@ object AppAlphabet {
 }
 
 object LetterStripGeometry {
-    fun letterAt(y: Float, top: Float, height: Float, letters: List<Char>): Char {
-        if (letters.isEmpty()) return 'A'
-        if (letters.size == 1) return letters[0]
-        if (height <= 0f) return letters.first()
-        val t = ((y - top) / height).coerceIn(0f, 1f)
-        val index = kotlin.math.round(t * (letters.size - 1)).toInt().coerceIn(0, letters.size - 1)
-        return letters[index]
+    const val PAD_DP = 7.6f
+
+    data class StripLayout(
+        val baseLetterDp: Float,
+        val selectedLetterDp: Float,
+        val centersDp: FloatArray,
+    ) {
+        fun letterAt(yDp: Float, letters: List<Char>): Char {
+            if (letters.isEmpty()) return 'A'
+            if (letters.size == 1 || centersDp.isEmpty()) return letters[0]
+            var bestIndex = 0
+            var bestDistance = Float.MAX_VALUE
+            val count = minOf(letters.size, centersDp.size)
+            for (index in 0 until count) {
+                val distance = kotlin.math.abs(yDp - centersDp[index])
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    bestIndex = index
+                }
+            }
+            return letters[bestIndex.coerceIn(0, letters.lastIndex)]
+        }
+    }
+
+    fun layout(
+        stripHeightDp: Float,
+        letters: List<Char>,
+        selectedIndex: Int,
+        maxLetterDp: Float,
+        maxSelectedDp: Float,
+        padDp: Float = PAD_DP,
+    ): StripLayout {
+        if (letters.isEmpty()) return StripLayout(0f, 0f, FloatArray(0))
+        val count = letters.size
+        val selected = selectedIndex.coerceIn(0, count - 1)
+        val usable = (stripHeightDp - 2f * padDp).coerceAtLeast(0f)
+        val fitDp = ((stripHeightDp - 18f) / count) * 0.92f
+        val rawBase = minOf(maxLetterDp, fitDp.coerceAtLeast(0f))
+        val rawSelected = minOf(maxSelectedDp, (fitDp * 1.4f).coerceAtLeast(0f))
+        val rawTotal = (count - 1) * rawBase + rawSelected
+        val scale = if (rawTotal > usable && rawTotal > 0f) usable / rawTotal else 1f
+        val base = rawBase * scale
+        val selectedDp = rawSelected * scale
+        val total = (count - 1) * base + selectedDp
+        val gap = if (count > 1) ((usable - total).coerceAtLeast(0f)) / (count - 1) else 0f
+        val centers = FloatArray(count)
+        var cursor = padDp
+        for (index in 0 until count) {
+            val height = if (index == selected) selectedDp else base
+            centers[index] = cursor + height / 2f
+            cursor += height + gap
+        }
+        return StripLayout(base, selectedDp, centers)
     }
 }

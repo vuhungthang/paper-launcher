@@ -90,10 +90,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
 | Mono black | `#000000` | `#FFFFFF` | — |
 
 - All sizes use the design conversion `design CSS px × 412/540 = dp`: left margin 36.6 dp;
-  date 35.1 dp (home) / 29.0 dp (all-apps), line-height 1.14, tracking −0.01 em; date top
-  128.2 dp (home) / 100.7 dp (all-apps); handwritten mark 42.7 × 16.8 dp, 19.8 dp under
-  the date. Design values are encoded as sp at font scale 1 (they scale with the system
-  font size per accessibility).
+  date 35.1 dp (home) / 29.0 dp (all-apps), line-height 1.14 applied as an untrimmed fixed
+  line box (so the 105 px home line pitch and the mark below it match the design PNG),
+  tracking −0.01 em; date top 128.2 dp (home) / 100.7 dp (all-apps); handwritten mark
+  42.7 × 16.8 dp, 19.8 dp under the date. Design values are encoded as sp at font scale 1
+  (they scale with the system font size per accessibility).
 - Lighter weights in dark looks: date 450 light / 400 dark; app names 500 Paper-light and
   Mono-white, 450 Paper-dark, 400 Mono-black; tracking −0.01 em on light looks and
   +0.002 em on dark / B/W-black looks.
@@ -105,18 +106,26 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   (e.g. 200% font or 320 dp width); otherwise vertical swipes anywhere on the home
   background reach the swipe-up detector and open all apps.
 - All-apps: compact date, quiet inline search, list rows 54.9 dp minimum / Inter 21.4 dp,
-  list starts ~289.8 dp from the top on the reference screen; alphabet strip 44.2 dp wide,
-  top 90 dp, height 735.6 dp on the reference screen, letters 11.4 dp (fixed-size controls,
-  capped to fit the available height), selected letter 16 dp/16.8 dp bold with a faint
-  right-edge thumb disc: accent in Paper, ink + larger + bolder in Mono.
+  list starts ~289.8 dp from the top on the reference screen; the top/bottom list fades are
+  an offscreen `DstIn` alpha mask on the list content only, so the paper grain runs
+  through unbroken (no solid band); selecting a section places its header at the list top
+  with no stray previous-row descender sliver. Alphabet strip 44.2 dp wide, top 90 dp,
+  height 735.6 dp on the reference screen, letters 11.4 dp (computed size/centers shrink to
+  fit every supported height, including landscape and 320 × 457 dp), selected letter
+  16 dp/16.8 dp bold with a faint right-edge thumb disc: accent in Paper, ink + larger +
+  bolder in Mono.
 - No unread dot in version 1. No fake status bar, camera hole or gesture bar is drawn:
   Paper draws edge-to-edge with the real insets, and status/navigation bar icon appearance
   follows the look (dark icons on the two light looks, light icons on the two dark looks).
   Content starts at 100–128 dp from the top, clear of the camera hole, and bottoms clear
   the gesture bar. In landscape cutout/navigation insets shift content and the alphabet
   strip inward.
-- Paper grain is a single cached, tiled noise bitmap at ~3–4% alpha drawn once behind
-  content (cheap; absent in Mono). B/W modes have no tint or grain.
+- Paper grain is a single cached, tiled opaque neutral-gray noise bitmap drawn at ~2.35%
+  paint alpha, calibrated to the design paper statistics (Paper light median `#EEEBE4`,
+  mean/std within 1 level / 0.3 std; Paper dark matches its mean and std). The same
+  root-anchored grain layer is used by home, all-apps, options panel, picker and the
+  context-menu sheet (the sheet's draw is offset to its root position so the pattern lines
+  up with no seam). Absent in Mono: backgrounds stay exactly `#FFFFFF` / `#000000`.
 - Body text contrast (WCAG): 12.51:1 Paper light, 14.58:1 Paper dark, 21:1 B/W; secondary
   text uses 72% ink (≥5.1:1 in all four looks, covered by `ContrastTest`). The dark amber
   accent is 6.79:1. Unselected alphabet letters and faded neighbour rows keep the design's
@@ -184,12 +193,16 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    through `EdgeScrubController`: one light `CLOCK_TICK` haptic per letter change (no
    VIBRATE permission), down/move/up handled in the real pointer loop, and a cancelled
    pointer (system Back gesture, rotation, dialog) ends the scrub with no letter change or
-   haptic, leaving the next scrub working. The all-apps list is one continuous sorted
-   grouped list; selecting a letter scrolls to that section (previous letter's last row
-   faded above, following letters below); a letter with no apps goes to the nearest
-   following section (or the last earlier section if there is none after), never a blank
-   screen; the zero-app case shows "No apps found". Releasing leaves the all-apps list open
-   and fades the alphabet out. Sorting/grouping uses `displayLabel` (cleaned label, blank →
+   haptic, leaving the next scrub working. The strip places every letter at a computed
+   center and shrinks base/selected sizes and spacing to the measured height, so all
+   letters (including `#`) stay visible in landscape and short 320 × 457 dp screens; the
+   same centers drive touch mapping. The all-apps list is one continuous sorted grouped
+   list; selecting a letter scrolls its header to the list top (no leftover previous-row
+   sliver), and the top/bottom fades mask only list content with `DstIn` so the grain
+   remains unbroken; a letter with no apps goes to the nearest following section (or the
+   last earlier section if there is none after), never a blank screen; the zero-app case
+   shows "No apps found". Releasing leaves the all-apps list open and fades the alphabet
+   out. Sorting/grouping uses `displayLabel` (cleaned label, blank →
    package name): case folded, diacritics stripped, combining and precomposed forms equal,
    Vietnamese Đ/đ → d (plus Ø→o, Ł→l, ß→ss, Æ→ae, Œ→oe); accented Latin sorts under its
    base letter; digits, symbols, emoji and non-Latin names go to a `#` group placed first
@@ -237,7 +250,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Remove, Add with searchable app picker; hidden/overflow entries are labelled "Not shown"
    and can be removed; Add is offered only when fewer than six favorites are visible), and
    **Change default home app** (`Settings.ACTION_HOME_SETTINGS` with a fallback to
-   `Settings.ACTION_SETTINGS`). No other settings exist.
+   `Settings.ACTION_SETTINGS`). Long press cancels once the finger moves beyond touch slop
+   in any direction, so a slow horizontal swipe does not open options; after a long press
+   fires that gesture cannot also open all apps. At large font sizes the favorite row
+   actions wrap as tidy pairs (Up/Down, Replace/Remove) rather than leaving one alone.
+   No other settings exist.
 9. **Look.** Follows `design/README.md` and the PNGs (see Look and layout above).
    Newsreader and Inter are bundled as static TTFs, one file per weight/style actually
    used (Inter 400/450/500/600/700; Newsreader normal 400/450, italic 400), instanced from
@@ -371,9 +388,11 @@ resource-font path (`AndroidFontLoader_androidKt` -> `ResourcesCompat.getFont(co
 resId)` -> `Resources.getFont(resId)`) ignores `FontVariation`/variation settings entirely,
 so variable TTFs would always render their default instance (weight 400). The bundled
 fonts are therefore static instances generated from the official variable sources with
-fontTools 4.69.1 `varLib.instancer`, pinning `wght` to each used weight and `opsz` to 27
-(Inter) or 44 (Newsreader). The pinned fonts have no variation tables (`fvar`, `gvar`,
-`avar`, `HVAR`, `MVAR`, `cvar` are absent) and `OS/2.usWeightClass` is set to each weight.
+fontTools 4.69.1 `varLib.instancer`, pinning `wght` to each used weight and `opsz` to 14
+for Inter (its default text optical size, matching the design's Inter advances; the
+previous `opsz=27` display cut narrowed app names) and 44 for Newsreader. The pinned fonts
+have no variation tables (`fvar`, `gvar`, `avar`, `HVAR`, `MVAR`, `cvar` are absent) and
+`OS/2.usWeightClass` is set to each weight.
 `PaperFonts` maps each used weight/style to its static file. `BundledFontTest` checks the
 weight classes, absence of variation tables, distinct glyph advance widths, the static
 family mapping and the OFL texts.
@@ -390,11 +409,11 @@ Generated static files shipped in `res/font/` (OFL 1.1 derivatives; `wght`/`opsz
 
 | Bundled file | Instance | SHA-256 |
 |---|---|---|
-| `inter_400.ttf` | Inter `wght=400 opsz=27` | `60c6188ce3c4f9ae0ac65104b1bdc3f784d6a2e665bf19fb901d2ee943532dad` |
-| `inter_450.ttf` | Inter `wght=450 opsz=27` | `06bf404daf18a9c17e002b4f27fd1380610d885c7e7b45b676e7e17747035ac2` |
-| `inter_500.ttf` | Inter `wght=500 opsz=27` | `e8532414885f5514429ace61c4bbd9ca7663f09b00d37d3ee23bf3fd19681e3b` |
-| `inter_600.ttf` | Inter `wght=600 opsz=27` | `69694df68442c0c2bc87ea2a1390a96fa9b33a32a3c8d4c0b09db5dd7b05244e` |
-| `inter_700.ttf` | Inter `wght=700 opsz=27` | `1943e0182fe1db226f8868bc0573e1c89bdfb36ccb4d75bafc96261bec56cfe2` |
+| `inter_400.ttf` | Inter `wght=400 opsz=14` | `43fb8cddc976a87923ea5253e1a5af802ac774551f62feab8062ef832baba734` |
+| `inter_450.ttf` | Inter `wght=450 opsz=14` | `68eb12559491a0262fce1bbfb439491c5d30250fbe260ecc7fa6fe8fd8d76fea` |
+| `inter_500.ttf` | Inter `wght=500 opsz=14` | `80a08946986868654cb3de8cab52c73ff383e559dcd2e0aab4a6ef29fdb9d19e` |
+| `inter_600.ttf` | Inter `wght=600 opsz=14` | `38e5a2b6c6842ee0111af1c9490c18c50a795e5a982225224e7e54435a6c1479` |
+| `inter_700.ttf` | Inter `wght=700 opsz=14` | `b76c83fcc07a1885219b61380b6dc15084a9f0283094446e08f6c01361c6916d` |
 | `newsreader_400.ttf` | Newsreader `wght=400 opsz=44` | `7c94aa6b7aecc84594307e253090a3d559d2086810310ed91591f6158e8618d6` |
 | `newsreader_450.ttf` | Newsreader `wght=450 opsz=44` | `ed27b8faf682126eba10616a3f6cf92fcadf4413014c9ac9f09798c54b7a42f3` |
 | `newsreader_italic_400.ttf` | Newsreader Italic `wght=400 opsz=44` | `3e241aafbb6c238d7a29a3d5b3ab1e8fcb7c76c9fe7870db5c20e6c7568d18fc` |
@@ -402,11 +421,11 @@ Generated static files shipped in `res/font/` (OFL 1.1 derivatives; `wght`/`opsz
 Generation commands (run from a temp directory with fontTools 4.69.1):
 
 ```bash
-python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=400 opsz=27 -o inter_400.ttf
-python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=450 opsz=27 -o inter_450.ttf
-python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=500 opsz=27 -o inter_500.ttf
-python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=600 opsz=27 -o inter_600.ttf
-python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=700 opsz=27 -o inter_700.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=400 opsz=14 -o inter_400.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=450 opsz=14 -o inter_450.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=500 opsz=14 -o inter_500.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=600 opsz=14 -o inter_600.ttf
+python3 -m fontTools.varLib.instancer 'Inter[opsz,wght].ttf' wght=700 opsz=14 -o inter_700.ttf
 python3 -m fontTools.varLib.instancer 'Newsreader[opsz,wght].ttf' wght=400 opsz=44 -o newsreader_400.ttf
 python3 -m fontTools.varLib.instancer 'Newsreader[opsz,wght].ttf' wght=450 opsz=44 -o newsreader_450.ttf
 python3 -m fontTools.varLib.instancer 'Newsreader-Italic[opsz,wght].ttf' wght=400 opsz=44 -o newsreader_italic_400.ttf
@@ -471,7 +490,8 @@ app/src/main/java/app/paper/launcher/
     LabelSanitizer.kt               strips controls/bidi/newlines, keeps ZWJ/ZWNJ, caps 100
                                     code points, collapses spaces, fallback
     AppAlphabet.kt                  base letter, sort, sections, `#` handling, strip letters,
-                                    target-section selection, LetterStripGeometry
+                                    target-section selection, LetterStripGeometry layout
+                                    (sizes + drawn/touch centers)
     AppSearch.kt                    case/accent/whitespace-insensitive label filter
     DefaultFavorites.kt             first-run defaults: resolved hints + static fallback
     FavoriteListOps.kt              visible cap 6, stored bound 12, add/remove/replace/move/
@@ -480,7 +500,8 @@ app/src/main/java/app/paper/launcher/
     FavoritesRepository.kt          primary/backup fallback + more-complete-copy healing
     FavoritesReconciler.kt          visible / hidden in place / confirmed full removal
     HomeMetrics.kt                  home reference metrics (561.6–561.8 dp as computed)
-    HomeGestures.kt                 favorites-overflow scroll policy + edge/swipe threshold
+    HomeGestures.kt                 favorites-overflow scroll policy, edge/swipe threshold,
+                                    long-press movement cancellation
     AccessibilityLabels.kt          row/date accessibility label composition
     EdgeStripGeometry.kt            aligned touch area, full-strip exclusion, clamped fallback
     EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
@@ -496,27 +517,30 @@ app/src/main/java/app/paper/launcher/
     PaperTheme.kt                   four looks, static font families per used weight
     PaperApp.kt                     edge-to-edge, system bars, date broadcasts (no TIME_TICK),
                                     one-shot midnight, back handling, overlays
-    Components.kt                   insets, mark, grain, date header, actions, search, message
+    Components.kt                   insets, mark, paper surface/grain, date header, actions,
+                                    search, message
     HomeScreen.kt                   home layout, swipe up / long-press empty space
     AllAppsScreen.kt                compact date, search, grouped LazyColumn, scroll-to-letter
     AlphabetOverlay.kt              strip touch area, full-strip exclusion rect, haptics, fading
     Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 111 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 113 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (111 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (113 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (2): work-profile suffix only for work apps, date button label
   includes weekday and month-day.
-- `AppAlphabetTest` (11): normalization incl. combining Éclair and Vietnamese, sorting,
+- `AppAlphabetTest` (12): normalization incl. combining Éclair and Vietnamese, sorting,
   section grouping/order, exam set (Apple, Éclair precomposed/combining, Đào, Đèn, Äpfel,
   3M, #tag, emoji, Греция, 日本語, blank-label package fallback, two Notes), `#` group,
-  stable order, strip letters, nearest-section fallback, 350-app catalogue, geometry.
+  stable order, strip letters, nearest-section fallback, 350-app catalogue, geometry,
+  drawn-center touch mapping, strip layout fits landscape 914×411 dp and short 320×457 dp
+  (with and without `#`).
 - `AppIdentityTest` (5): same label different packages, same package two launcher entries,
   same package/activity in two users, key identity, uninstall offered only when system
   state is known and the app is not a system app.
@@ -557,8 +581,9 @@ variant, JUnit 4):
   later load works, read-failure outcome retry, save exception then later save works, clamp
   at 12 and keep hidden entries, drops negative user ids, edit sequence persists across
   instances.
-- `HomeGesturesTest` (2): favorites scroll enabled only for known positive overflow, edge
-  zone exclusion and upward threshold for the home swipe-up detector.
+- `HomeGesturesTest` (3): favorites scroll enabled only for known positive overflow, edge
+  zone exclusion and upward threshold for the home swipe-up detector, long-press movement
+  cancellation beyond touch slop in any direction.
 - `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
   ~561.6 dp (561.8) with the inset counted once.
 - `LabelSanitizerTest` (6): line breaks/controls/bidi/whitespace, emoji/CJK/accents
@@ -573,11 +598,15 @@ Per the assignment, no emulator/device was started, stopped or connected during 
 The following are covered by code review, unit tests and lint only and should be checked on
 the Pixel 7 in the later device step:
 
-- Real rendering of the four looks against the design PNGs (static-weight appearance,
-  letter placement, spacing and Paper grain visibility).
+- Real rendering of the four looks against the design PNGs: date line pitch/mark top,
+  label widths, calibrated grain mean/std/median, aligned grain on overlays with no seam,
+  all-apps `DstIn` fades, and absence of any selected-letter peek sliver.
 - Gesture navigation behaviour with the full-strip exclusion rectangle (the documented
   home-activity exemption from the 200 dp cap and the fallback bottom-200 dp clamp),
   vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
+- Alphabet strip fit and touch centers in landscape and short 320×457 dp screens, options
+  panel favorite-action wrapping at 200% font, and long-press cancellation on a slow
+  horizontal swipe versus still press/swipe-up/tap/edge scrub.
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions, 200% font
   scaling, rotation, small-screen and landscape/multi-window layouts, cutout insets.
 - Live package install/remove/update/disable/suspend broadcasts, paused work profile,

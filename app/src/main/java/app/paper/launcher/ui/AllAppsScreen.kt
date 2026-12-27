@@ -26,11 +26,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,7 +53,6 @@ fun AllAppsScreen(
     modifier: Modifier = Modifier,
 ) {
     val insets = rememberInsets()
-    val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
         val topPad = if (compactHeight) insets.top + 16.dp else maxOf(100.7.dp, insets.top + 48.dp)
@@ -87,27 +87,30 @@ fun AllAppsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .drawWithContent {
-                        drawContent()
-                        val topHeight = 18.dp.toPx()
-                        val bottomHeight = 26.dp.toPx()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(look.background, look.background.copy(alpha = 0f)),
-                                startY = 0f,
-                                endY = topHeight,
-                            ),
-                            size = Size(size.width, topHeight),
-                        )
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(look.background.copy(alpha = 0f), look.background),
-                                startY = size.height - bottomHeight,
-                                endY = size.height,
-                            ),
-                            topLeft = Offset(0f, size.height - bottomHeight),
-                            size = Size(size.width, bottomHeight),
-                        )
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val topFade = 18.dp.toPx()
+                        val bottomFade = 26.dp.toPx()
+                        val topStop = if (size.height > 0f) (topFade / size.height).coerceIn(0f, 1f) else 0f
+                        val bottomStop = if (size.height > 0f) {
+                            (1f - bottomFade / size.height).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                        val mask = if (topStop <= bottomStop) {
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                topStop to Color.Black,
+                                bottomStop to Color.Black,
+                                1f to Color.Transparent,
+                            )
+                        } else {
+                            Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Transparent)
+                        }
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(brush = mask, blendMode = BlendMode.DstIn)
+                        }
                     },
             ) {
                 if (sections.isEmpty()) {
@@ -159,12 +162,7 @@ fun AllAppsScreen(
                 val target = if (letter != null) AppAlphabet.targetSectionIndex(letter, sections) else 0
                 if (target != null && target in sections.indices) {
                     val headerIndex = sections.take(target).sumOf { 1 + it.apps.size }
-                    if (headerIndex > 0) {
-                        val peekOffset = with(density) { (54.9.dp - 20.dp).toPx() }.toInt()
-                        listState.scrollToItem(headerIndex - 1, peekOffset)
-                    } else {
-                        listState.scrollToItem(0, 0)
-                    }
+                    listState.scrollToItem(headerIndex, 0)
                 }
             }
             vm.consumeScrollRequest(request.nonce)

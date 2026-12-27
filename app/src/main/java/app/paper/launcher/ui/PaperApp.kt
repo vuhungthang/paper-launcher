@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,10 +96,7 @@ fun PaperApp(vm: LauncherViewModel) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(look.background)) {
-        if (look.grain) {
-            PaperGrain(Modifier.fillMaxSize(), dark = dark)
-        }
+    Box(Modifier.fillMaxSize().paperSurface(look)) {
         Crossfade(
             targetState = vm.screen,
             animationSpec = tween(durationMillis = motionMs, easing = FastOutSlowInEasing),

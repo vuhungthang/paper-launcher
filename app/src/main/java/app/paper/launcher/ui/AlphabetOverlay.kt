@@ -9,10 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -38,6 +36,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,6 +64,7 @@ fun EdgeAlphabetOverlay(
         val stripTop = if (compactHeight) insets.top + 24.dp else maxOf(90.dp, insets.top + 56.dp)
         val stripBottom = if (compactHeight) insets.bottom + 24.dp else maxOf(90.dp, insets.bottom + 56.dp)
         val stripHeight = (maxHeight - stripTop - stripBottom).coerceAtLeast(120.dp)
+        val stripHeightDp = stripHeight.value
         val stripTopPx = with(density) { stripTop.toPx() }
         val stripHeightPx = with(density) { stripHeight.toPx() }
         val touchWidthPx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
@@ -132,17 +132,21 @@ fun EdgeAlphabetOverlay(
                 .padding(top = stripTop, end = endInset)
                 .width(EDGE_TOUCH_WIDTH)
                 .height(stripHeight)
-                .pointerInput(vm, stripHeightPx) {
+                .pointerInput(vm, stripHeightPx, stripHeightDp, look) {
+                    val densityValue = this.density
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         val scrub = EdgeScrubController { y ->
-                            LetterStripGeometry.letterAt(
-                                y = y,
-                                top = 0f,
-                                height = stripHeightPx,
-                                letters = vm.alphabetLetters,
+                            val letters = vm.alphabetLetters
+                            val layout = LetterStripGeometry.layout(
+                                stripHeightDp = stripHeightDp,
+                                letters = letters,
+                                selectedIndex = letters.indexOf(vm.selectedLetter).coerceAtLeast(0),
+                                maxLetterDp = look.letterSizeDp,
+                                maxSelectedDp = look.selectedLetterSizeDp,
                             )
+                            layout.letterAt(y / densityValue, letters)
                         }
                         val initial = scrub.down(down.position.y)
                         vm.beginAlphabet(initial)
@@ -180,53 +184,61 @@ private fun AlphabetStrip(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val fitDp = ((stripHeight.value - 18f) / letters.size.coerceAtLeast(1)) * 0.92f
-    val baseDp = minOf(look.letterSizeDp, fitDp.coerceAtLeast(4f))
-    val selectedDp = minOf(look.selectedLetterSizeDp, (fitDp * 1.4f).coerceAtLeast(5f))
-    val baseSp = with(density) { baseDp.dp.toSp() }
-    val selectedSp = with(density) { selectedDp.dp.toSp() }
     val selectedIndex = letters.indexOf(selected).coerceAtLeast(0)
+    val layout = LetterStripGeometry.layout(
+        stripHeightDp = stripHeight.value,
+        letters = letters,
+        selectedIndex = selectedIndex,
+        maxLetterDp = look.letterSizeDp,
+        maxSelectedDp = look.selectedLetterSizeDp,
+    )
+    val baseSp = with(density) { layout.baseLetterDp.dp.toSp() }
+    val selectedSp = with(density) { layout.selectedLetterDp.dp.toSp() }
 
     Box(modifier.clearAndSetSemantics { }) {
         Canvas(Modifier.fillMaxSize()) {
             if (letters.isNotEmpty()) {
-                val pad = 7.6.dp.toPx()
-                val usable = (size.height - pad * 2).coerceAtLeast(1f)
-                val y = if (letters.size <= 1) size.height / 2f else pad + usable * (selectedIndex.toFloat() / (letters.size - 1))
+                val centerDp = layout.centersDp.getOrElse(selectedIndex) { stripHeight.value / 2f }
                 drawCircle(
                     color = look.thumbColor,
                     radius = 32.dp.toPx(),
-                    center = Offset(size.width, y),
+                    center = Offset(size.width, with(density) { centerDp.dp.toPx() }),
                 )
             }
         }
-        Column(
-            modifier = Modifier.fillMaxSize().padding(vertical = 7.6.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            letters.forEachIndexed { index, ch ->
-                val isSelected = ch == selected
-                val distance = abs(index - selectedIndex)
-                val letterAlpha = when {
-                    isSelected -> 1f
-                    distance == 1 -> look.alphabetNearAlpha
-                    else -> look.alphabetLetterAlpha
-                }
-                val color = if (isSelected && !look.mono) look.accent else look.ink
-                BasicText(
-                    text = ch.toString(),
-                    style = TextStyle(
-                        fontFamily = PaperFonts.Inter,
-                        fontWeight = FontWeight(if (isSelected) look.selectedLetterWeight else 500),
-                        fontSize = if (isSelected) selectedSp else baseSp,
-                        lineHeight = if (isSelected) selectedSp else baseSp,
-                        textAlign = TextAlign.Center,
-                        color = color.copy(alpha = letterAlpha),
-                    ),
-                    modifier = Modifier.offset(x = if (isSelected) (-6.9).dp else 0.dp),
-                )
+        letters.forEachIndexed { index, ch ->
+            val isSelected = ch == selected
+            val distance = abs(index - selectedIndex)
+            val letterAlpha = when {
+                isSelected -> 1f
+                distance == 1 -> look.alphabetNearAlpha
+                else -> look.alphabetLetterAlpha
             }
+            val color = if (isSelected && !look.mono) look.accent else look.ink
+            val letterDp = if (isSelected) layout.selectedLetterDp else layout.baseLetterDp
+            val centerDp = layout.centersDp.getOrElse(index) { stripHeight.value / 2f }
+            BasicText(
+                text = ch.toString(),
+                style = TextStyle(
+                    fontFamily = PaperFonts.Inter,
+                    fontWeight = FontWeight(if (isSelected) look.selectedLetterWeight else 500),
+                    fontSize = if (isSelected) selectedSp else baseSp,
+                    lineHeight = if (isSelected) selectedSp else baseSp,
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.None,
+                        mode = LineHeightStyle.Mode.Fixed,
+                    ),
+                    textAlign = TextAlign.Center,
+                    color = color.copy(alpha = letterAlpha),
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(
+                        x = if (isSelected) (-6.9).dp else 0.dp,
+                        y = (centerDp - letterDp / 2f).dp,
+                    ),
+            )
         }
     }
 }

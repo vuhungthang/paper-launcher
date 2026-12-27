@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.DateLabels
+import kotlin.math.roundToInt
 
 data class InsetsInfo(
     val top: Dp,
@@ -117,28 +120,44 @@ fun HandwrittenMark(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-fun PaperGrain(modifier: Modifier = Modifier, dark: Boolean) {
-    val brush = remember(dark) {
-        val tile = 72
-        val pixels = IntArray(tile * tile)
-        val random = java.util.Random(if (dark) 11L else 23L)
-        val baseAlpha = if (dark) 0.03f else 0.04f
-        val channel = if (dark) 255 else 0
-        for (index in pixels.indices) {
-            val v = random.nextFloat()
-            val alpha = (baseAlpha * 255f * (0.35f + v * 0.65f)).toInt().coerceIn(0, 255)
-            pixels[index] = (alpha shl 24) or (channel shl 16) or (channel shl 8) or channel
-        }
-        val bitmap = Bitmap.createBitmap(pixels, tile, tile, Bitmap.Config.ARGB_8888)
-        val shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        ShaderBrush(shader)
+private const val GRAIN_ALPHA = 6f / 255f
+
+private fun createPaperGrainBrush(dark: Boolean): ShaderBrush {
+    val tile = 72
+    val pixels = IntArray(tile * tile)
+    val random = java.util.Random(if (dark) 11L else 23L)
+    val mean = if (dark) 189.0 else 187.0
+    val stdDev = if (dark) 33.0 else 28.0
+    for (index in pixels.indices) {
+        val gray = (mean + random.nextGaussian() * stdDev).roundToInt().coerceIn(0, 255)
+        pixels[index] = (0xFF shl 24) or (gray shl 16) or (gray shl 8) or gray
     }
-    Box(
-        modifier.drawBehind {
-            drawRect(brush = brush)
+    val bitmap = Bitmap.createBitmap(pixels, tile, tile, Bitmap.Config.ARGB_8888)
+    return ShaderBrush(BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT))
+}
+
+@Composable
+fun Modifier.paperSurface(look: PaperLook, offset: Offset = Offset.Zero): Modifier {
+    val brush = remember(look.dark, look.grain) {
+        if (look.grain) createPaperGrainBrush(look.dark) else null
+    }
+    return drawBehind {
+        drawRect(look.background)
+        if (brush != null) {
+            if (offset.x == 0f && offset.y == 0f) {
+                drawRect(brush = brush, alpha = GRAIN_ALPHA)
+            } else {
+                translate(left = -offset.x, top = -offset.y) {
+                    drawRect(
+                        brush = brush,
+                        topLeft = offset,
+                        size = size,
+                        alpha = GRAIN_ALPHA,
+                    )
+                }
+            }
         }
-    )
+    }
 }
 
 @Composable
