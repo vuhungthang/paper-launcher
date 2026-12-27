@@ -62,15 +62,84 @@ class DefaultFavoritesTest {
     }
 
     @Test
+    fun pick_usesResolvedRoleIntentOrCategoryHintsOverUnknownNames() {
+        val installed = listOf(
+            app("com.acme.call", "Calling"),
+            app("com.acme.msg", "Inbox"),
+            app("com.acme.snap", "Lens"),
+            app("com.acme.atlas", "Atlas"),
+            app("com.acme.tunes", "Tunes"),
+            app("com.acme.memo", "Memo"),
+            app("com.acme.browser", "Browser"),
+        )
+        val hints = mapOf(
+            DefaultFavorites.SLOT_PHONE to listOf("com.acme.call"),
+            DefaultFavorites.SLOT_MESSAGES to listOf("com.acme.msg"),
+            DefaultFavorites.SLOT_CAMERA to listOf("com.acme.snap"),
+            DefaultFavorites.SLOT_MAPS to listOf("com.acme.atlas"),
+            DefaultFavorites.SLOT_MUSIC to listOf("com.acme.tunes"),
+            DefaultFavorites.SLOT_NOTES to listOf("com.acme.memo"),
+        )
+        val picked = DefaultFavorites.pick(
+            apps = installed,
+            mainUserSerial = 0L,
+            preferredPackages = hints,
+        )
+        assertEquals(
+            listOf(
+                "com.acme.call",
+                "com.acme.msg",
+                "com.acme.snap",
+                "com.acme.atlas",
+                "com.acme.tunes",
+                "com.acme.memo",
+            ),
+            picked.map { it.packageName },
+        )
+    }
+
+    @Test
+    fun pick_resolvedHintBeatsStaticPackageAndLabelMatch() {
+        val installed = listOf(
+            app("com.oem.dialer", "Phone"),
+            app("com.acme.call", "Calling"),
+        )
+        val picked = DefaultFavorites.pick(
+            apps = installed,
+            mainUserSerial = 0L,
+            preferredPackages = mapOf(DefaultFavorites.SLOT_PHONE to listOf("com.acme.call")),
+        )
+        assertEquals(listOf("com.acme.call"), picked.map { it.packageName })
+    }
+
+    @Test
     fun pick_neverShowsAppsThatAreNotInstalled() {
         val installed = listOf(
             app("com.google.android.dialer", "Phone"),
             app("com.android.chrome", "Chrome"),
             app("com.android.settings", "Settings"),
         )
-        val picked = DefaultFavorites.pick(installed, mainUserSerial = 0L)
+        val picked = DefaultFavorites.pick(
+            apps = installed,
+            mainUserSerial = 0L,
+            // Hints for apps that are not installed must be ignored.
+            preferredPackages = mapOf(
+                DefaultFavorites.SLOT_MAPS to listOf("com.not.installed.maps"),
+            ),
+        )
         assertEquals(listOf("Phone"), picked.map { it.label })
         assertTrue(picked.all { fav -> installed.any { it.key == fav.key } })
+    }
+
+    @Test
+    fun pick_zeroInstalledOrNoMatchingAppsIsValidEmpty() {
+        assertTrue(DefaultFavorites.pick(emptyList(), mainUserSerial = 0L).isEmpty())
+        val onlyUnrelated = listOf(
+            app("com.android.chrome", "Chrome"),
+            app("com.google.android.gm", "Gmail"),
+            app("com.android.settings", "Settings"),
+        )
+        assertTrue(DefaultFavorites.pick(onlyUnrelated, mainUserSerial = 0L).isEmpty())
     }
 
     @Test
@@ -125,5 +194,21 @@ class DefaultFavoritesTest {
         val keys = picked.map { it.key }
         assertEquals(keys.toSet().size, keys.size)
         assertEquals(listOf("com.example.dialer", "com.example.sms", "com.example.camera"), picked.map { it.packageName })
+    }
+
+    @Test
+    fun pick_neverExceedsSixEvenWithManyHints() {
+        val installed = (1..12).map { index -> app("com.acme.app$index", "App $index") }
+        val hints = mapOf(
+            DefaultFavorites.SLOT_PHONE to listOf("com.acme.app1"),
+            DefaultFavorites.SLOT_MESSAGES to listOf("com.acme.app2"),
+            DefaultFavorites.SLOT_CAMERA to listOf("com.acme.app3"),
+            DefaultFavorites.SLOT_MAPS to listOf("com.acme.app4"),
+            DefaultFavorites.SLOT_MUSIC to listOf("com.acme.app5"),
+            DefaultFavorites.SLOT_NOTES to listOf("com.acme.app6"),
+        )
+        val picked = DefaultFavorites.pick(installed, mainUserSerial = 0L, preferredPackages = hints)
+        assertEquals(6, picked.size)
+        assertEquals((1..6).map { "com.acme.app$it" }, picked.map { it.packageName })
     }
 }

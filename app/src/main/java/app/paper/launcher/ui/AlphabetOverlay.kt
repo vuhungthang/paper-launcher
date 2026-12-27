@@ -66,15 +66,21 @@ fun EdgeAlphabetOverlay(
         val stripTopPx = with(density) { stripTop.toPx() }
         val stripHeightPx = with(density) { stripHeight.toPx() }
         val touchWidthPx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
+        val endInsetPx = with(density) { endInset.toPx() }
+        val exclusionHeightPx = with(density) { EXCLUSION_HEIGHT.toPx() }
         val active = vm.menuTarget == null && !vm.showOptions && vm.picker == null
 
-        DisposableEffect(view, active, stripTopPx, stripHeightPx, touchWidthPx) {
+        DisposableEffect(view, active, stripTopPx, stripHeightPx, touchWidthPx, endInsetPx, exclusionHeightPx) {
             if (active) {
-                val left = (view.width - touchWidthPx).toInt().coerceAtLeast(0)
-                val top = stripTopPx.toInt().coerceIn(0, view.height)
-                val bottom = (stripTopPx + stripHeightPx).toInt().coerceIn(top, view.height)
+                // The system caps gesture exclusion to 200dp vertically per edge. Request
+                // exactly the bottom 200dp of the alphabet strip (aosp keeps the bottom
+                // portion when a taller rect is clamped), so behaviour is deterministic.
+                val right = (view.width - endInsetPx).toInt().coerceIn(0, view.width)
+                val left = (right - touchWidthPx).toInt().coerceAtLeast(0)
+                val bottom = (stripTopPx + stripHeightPx).toInt().coerceIn(0, view.height)
+                val top = (bottom - exclusionHeightPx).toInt().coerceAtLeast(stripTopPx.toInt()).coerceIn(0, view.height)
                 runCatching {
-                    view.systemGestureExclusionRects = listOf(Rect(left, top, view.width, bottom))
+                    view.systemGestureExclusionRects = listOf(Rect(left, top, right, bottom))
                 }
             } else {
                 runCatching { view.systemGestureExclusionRects = emptyList() }
@@ -109,44 +115,51 @@ fun EdgeAlphabetOverlay(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(EDGE_TOUCH_WIDTH)
-                .pointerInput(vm, stripTopPx, stripHeightPx) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        val initial = LetterStripGeometry.letterAt(
-                            y = down.position.y,
-                            top = stripTopPx,
-                            height = stripHeightPx,
-                            letters = vm.alphabetLetters,
-                        )
-                        vm.beginAlphabet(initial)
-                        tickHaptic(view)
-                        var last = initial
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                change.consume()
-                                if (!change.pressed) break
-                                val letter = LetterStripGeometry.letterAt(
-                                    y = change.position.y,
-                                    top = stripTopPx,
-                                    height = stripHeightPx,
-                                    letters = vm.alphabetLetters,
-                                )
-                                if (letter != last) {
-                                    last = letter
-                                    vm.selectLetter(letter)
-                                    tickHaptic(view)
+                .padding(end = endInset),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(EDGE_TOUCH_WIDTH)
+                    .pointerInput(vm, stripTopPx, stripHeightPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val initial = LetterStripGeometry.letterAt(
+                                y = down.position.y,
+                                top = stripTopPx,
+                                height = stripHeightPx,
+                                letters = vm.alphabetLetters,
+                            )
+                            vm.beginAlphabet(initial)
+                            tickHaptic(view)
+                            var last = initial
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    val letter = LetterStripGeometry.letterAt(
+                                        y = change.position.y,
+                                        top = stripTopPx,
+                                        height = stripHeightPx,
+                                        letters = vm.alphabetLetters,
+                                    )
+                                    if (letter != last) {
+                                        last = letter
+                                        vm.selectLetter(letter)
+                                        tickHaptic(view)
+                                    }
                                 }
+                            } finally {
+                                vm.endAlphabet()
                             }
-                        } finally {
-                            vm.endAlphabet()
                         }
-                    }
-                },
-        )
+                    },
+            )
+        }
     }
 }
 
@@ -213,3 +226,5 @@ private fun AlphabetStrip(
 private fun tickHaptic(view: View) {
     runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
 }
+
+private val EXCLUSION_HEIGHT = 200.dp

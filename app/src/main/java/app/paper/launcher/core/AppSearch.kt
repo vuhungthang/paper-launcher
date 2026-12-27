@@ -12,6 +12,6 @@ object AppSearch {
 
     fun filter(apps: List<AppEntry>, query: String): List<AppEntry> {
         if (query.isBlank()) return apps
-        return apps.filter { matches(it.label, query) }
+        return apps.filter { matches(it.displayLabel, query) }
     }
 }

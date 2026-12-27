@@ -16,6 +16,7 @@ object FavoritesReconciler {
         apps: List<AppEntry>,
         installedKeys: Set<AppKey> = emptySet(),
         updatingKeys: Set<AppKey> = emptySet(),
+        suspendedKeys: Set<AppKey> = emptySet(),
     ): ReconcileResult {
         val appsByKey = apps.associateBy { it.key }
         val visible = ArrayList<Favorite>()
@@ -24,14 +25,15 @@ object FavoritesReconciler {
 
         for (favorite in favorites) {
             val app = appsByKey[favorite.key]
-            if (app != null) {
+            val suspended = favorite.key in suspendedKeys || (app != null && app.isSuspended)
+            if (app != null && !suspended) {
                 visible.add(
                     favorite.copy(
                         label = app.displayLabel,
                         isSystemApp = app.isSystemApp,
                     )
                 )
-            } else if (favorite.key in updatingKeys || favorite.key in installedKeys) {
+            } else if (app != null || suspended || favorite.key in updatingKeys || favorite.key in installedKeys) {
                 hidden.add(favorite)
             } else {
                 removed.add(favorite)

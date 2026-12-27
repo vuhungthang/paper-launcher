@@ -8,23 +8,33 @@ interface FavoritesStorage {
 
 class FavoritesRepository(private val storage: FavoritesStorage) {
     fun load(): FavoritesData {
-        val primary = runCatching { storage.readPrimary() }.getOrNull()
-        when (val decoded = FavoritesCodec.decode(primary)) {
-            is DecodeResult.Valid -> return decoded.data
-            DecodeResult.Invalid -> Unit
+        val primaryText = runCatching { storage.readPrimary() }.getOrNull()
+        val primary = FavoritesCodec.decode(primaryText)
+        val backupText = runCatching { storage.readBackup() }.getOrNull()
+        val backup = FavoritesCodec.decode(backupText)
+
+        if (primary is DecodeResult.Valid) {
+            val lostEverything = primary.skippedMalformed && primary.data.favorites.isEmpty()
+            if (lostEverything && backup is DecodeResult.Valid) {
+                heal(backup.data)
+                return backup.data
+            }
+            if (primary.skippedMalformed) {
+                heal(primary.data)
+            }
+            return primary.data
         }
 
-        val backup = runCatching { storage.readBackup() }.getOrNull()
-        when (val decoded = FavoritesCodec.decode(backup)) {
-            is DecodeResult.Valid -> {
-                runCatching { storage.write(FavoritesCodec.encode(decoded.data)) }
-                return decoded.data
-            }
-
-            DecodeResult.Invalid -> Unit
+        if (backup is DecodeResult.Valid) {
+            heal(backup.data)
+            return backup.data
         }
 
         return FavoritesData(initialized = false, favorites = emptyList())
+    }
+
+    private fun heal(data: FavoritesData) {
+        runCatching { storage.write(FavoritesCodec.encode(data)) }
     }
 
     fun save(data: FavoritesData) {

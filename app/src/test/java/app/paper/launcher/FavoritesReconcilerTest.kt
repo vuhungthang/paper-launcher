@@ -86,6 +86,31 @@ class FavoritesReconcilerTest {
     }
 
     @Test
+    fun suspendedAppIsHiddenButNotLostAndReturnsAfterUnsuspend() {
+        val favorites = listOf(favorite("a"), favorite("suspended"))
+        val suspendedApp = AppEntry("suspended", "Main", "Suspended", 0L, isSuspended = true)
+        val apps = listOf(app("a"), suspendedApp)
+        val whileSuspended = FavoritesReconciler.reconcile(
+            favorites = favorites,
+            apps = apps,
+            suspendedKeys = setOf(favorites[1].key),
+        )
+        assertEquals(listOf("a"), whileSuspended.visible.map { it.packageName })
+        assertEquals(listOf("suspended"), whileSuspended.hidden.map { it.packageName })
+        assertTrue(whileSuspended.removed.isEmpty())
+
+        val afterUnsuspend = FavoritesReconciler.reconcile(
+            favorites = favorites,
+            apps = listOf(app("a"), app("suspended")),
+        )
+        assertEquals(listOf("a", "suspended"), afterUnsuspend.visible.map { it.packageName })
+
+        // Also hidden when the entry itself carries the suspended flag.
+        val viaFlag = FavoritesReconciler.reconcile(favorites, apps)
+        assertEquals(listOf("suspended"), viaFlag.hidden.map { it.packageName })
+    }
+
+    @Test
     fun workProfileFavoritesMatchBySerial() {
         val main = Favorite("pkg", "Main", "Chrome", 0L)
         val work = Favorite("pkg", "Main", "Chrome work", 10L)

@@ -10,7 +10,11 @@ data class FavoritesData(
 )
 
 sealed interface DecodeResult {
-    data class Valid(val data: FavoritesData) : DecodeResult
+    data class Valid(
+        val data: FavoritesData,
+        val skippedMalformed: Boolean = false,
+    ) : DecodeResult
+
     data object Invalid : DecodeResult
 }
 
@@ -36,59 +40,77 @@ object FavoritesCodec {
         return builder.toString()
     }
 
+    /**
+     * Tolerant reader: the header must match, but individual malformed/unknown entries
+     * are skipped so readable valid favorites survive; duplicates are dropped and the
+     * list is capped at six. Missing or wrong-type data is reported as [DecodeResult.Invalid].
+     */
     fun decode(text: String?): DecodeResult {
         if (text.isNullOrBlank()) return DecodeResult.Invalid
         val lines = text.split('\n').map { it.trimEnd('\r') }.filter { it.isNotEmpty() }
         if (lines.firstOrNull() != HEADER) return DecodeResult.Invalid
 
-        var initializedSeen = false
-        var initialized = false
+        var initialized: Boolean? = null
+        var sawFavoriteLine = false
+        var skippedMalformed = false
         val favorites = ArrayList<Favorite>()
         val seenKeys = HashSet<AppKey>()
 
         for (line in lines.drop(1)) {
             when {
                 line.startsWith("initialized=") -> {
-                    if (initializedSeen) return DecodeResult.Invalid
-                    initializedSeen = true
-                    initialized = when (line.removePrefix("initialized=")) {
-                        "1" -> true
-                        "0" -> false
-                        else -> return DecodeResult.Invalid
+                    when (line.removePrefix("initialized=").trim()) {
+                        "1" -> initialized = true
+                        "0" -> initialized = false
+                        else -> skippedMalformed = true
                     }
                 }
 
                 line.startsWith("favorite=") -> {
-                    val parts = line.removePrefix("favorite=").split('|')
-                    if (parts.size != 5) return DecodeResult.Invalid
-                    val packageName = decodeField(parts[0]) ?: return DecodeResult.Invalid
-                    val activityName = decodeField(parts[1]) ?: return DecodeResult.Invalid
-                    val label = decodeField(parts[2]) ?: return DecodeResult.Invalid
-                    val userSerial = parts[3].toLongOrNull() ?: return DecodeResult.Invalid
-                    if (packageName.isEmpty() || activityName.isEmpty()) return DecodeResult.Invalid
-                    val isSystem = when (parts[4]) {
-                        "1" -> true
-                        "0" -> false
-                        else -> return DecodeResult.Invalid
-                    }
-                    val favorite = Favorite(
-                        packageName = packageName,
-                        activityName = activityName,
-                        label = label,
-                        userSerial = userSerial,
-                        isSystemApp = isSystem,
-                    )
-                    if (seenKeys.add(favorite.key) && favorites.size < FavoriteListOps.MAX) {
+                    sawFavoriteLine = true
+                    val favorite = parseFavorite(line.removePrefix("favorite="))
+                    if (favorite == null) {
+                        skippedMalformed = true
+                    } else if (seenKeys.add(favorite.key) && favorites.size < FavoriteListOps.MAX) {
                         favorites.add(favorite)
                     }
                 }
 
-                else -> return DecodeResult.Invalid
+                else -> {
+                    // Unknown entries from other versions or stray data: skip, keep the rest.
+                    skippedMalformed = true
+                }
             }
         }
 
-        if (!initializedSeen) return DecodeResult.Invalid
-        return DecodeResult.Valid(FavoritesData(initialized = initialized, favorites = favorites))
+        if (initialized == null && !sawFavoriteLine) return DecodeResult.Invalid
+        val resolvedInitialized = (initialized ?: true) || favorites.isNotEmpty()
+        return DecodeResult.Valid(
+            data = FavoritesData(initialized = resolvedInitialized, favorites = favorites),
+            skippedMalformed = skippedMalformed,
+        )
+    }
+
+    private fun parseFavorite(payload: String): Favorite? {
+        val parts = payload.split('|')
+        if (parts.size != 5) return null
+        val packageName = decodeField(parts[0]) ?: return null
+        val activityName = decodeField(parts[1]) ?: return null
+        val label = decodeField(parts[2]) ?: return null
+        val userSerial = parts[3].toLongOrNull() ?: return null
+        if (packageName.isEmpty() || activityName.isEmpty()) return null
+        val isSystem = when (parts[4]) {
+            "1" -> true
+            "0" -> false
+            else -> return null
+        }
+        return Favorite(
+            packageName = packageName,
+            activityName = activityName,
+            label = label,
+            userSerial = userSerial,
+            isSystemApp = isSystem,
+        )
     }
 
     private fun encodeField(value: String): String =

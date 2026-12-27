@@ -27,6 +27,7 @@ import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
+import app.paper.launcher.core.MissingFavoritesPolicy
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
@@ -74,6 +75,10 @@ private data class LoadedStartup(
 private data class LoadComputation(
     val result: LoadedApps,
     val installedKeys: Set<AppKey>,
+    val notInstalledKeys: Set<AppKey>,
+    val suspendedKeys: Set<AppKey>,
+    val sessionKeys: Set<Pair<String, Long>>,
+    val preferredPackages: Map<String, List<String>>,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -125,8 +130,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val writeMutex = Mutex()
     private val updatingPackages = HashSet<String>()
-    private val missingSince = HashMap<AppKey, Long>()
-    private val seenInstalled = HashSet<AppKey>()
+    private val confirmedRemovedPackages = HashSet<String>()
+    private val missingPolicy = MissingFavoritesPolicy(REMOVAL_GRACE_MS)
+    private var suspendedAppKeys: Set<AppKey> = emptySet()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var reloadJob: Job? = null
@@ -140,6 +146,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val launcherCallback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle?) {
             updatingPackages.remove(packageName)
+            confirmedRemovedPackages.remove(packageName)
             refreshApps()
         }
 
@@ -152,11 +159,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
 
         override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
-            packageNames?.forEach { updatingPackages.remove(it) }
+            packageNames?.forEach {
+                updatingPackages.remove(it)
+                confirmedRemovedPackages.remove(it)
+            }
             refreshApps()
         }
 
         override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+            refreshApps()
+        }
+
+        override fun onPackagesSuspended(packageNames: Array<out String>?, user: UserHandle?) {
+            refreshApps()
+        }
+
+        override fun onPackagesUnsuspended(packageNames: Array<out String>?, user: UserHandle?) {
             refreshApps()
         }
     }
@@ -197,13 +215,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val pkg = received.data?.schemeSpecificPart ?: return
                 when (received.action) {
                     Intent.ACTION_PACKAGE_REMOVED -> {
-                        if (received.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                        val replacing = received.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                        val dataRemoved = received.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false)
+                        if (replacing) {
+                            updatingPackages.add(pkg)
+                        } else if (dataRemoved) {
+                            updatingPackages.remove(pkg)
+                            confirmedRemovedPackages.add(pkg)
+                        } else {
                             updatingPackages.add(pkg)
                         }
                     }
 
+                    Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
+                        updatingPackages.remove(pkg)
+                        confirmedRemovedPackages.add(pkg)
+                    }
+
                     Intent.ACTION_PACKAGE_ADDED, Intent.ACTION_PACKAGE_REPLACED -> {
                         updatingPackages.remove(pkg)
+                        confirmedRemovedPackages.remove(pkg)
                     }
                 }
                 refreshApps()
@@ -239,6 +270,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 addAction(Intent.ACTION_PROFILE_AVAILABLE)
                 addAction(Intent.ACTION_PROFILE_UNAVAILABLE)
             }
+            addAction(Intent.ACTION_PACKAGES_SUSPENDED)
+            addAction(Intent.ACTION_PACKAGES_UNSUSPENDED)
+            addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE)
+            addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE)
             addAction(Intent.ACTION_LOCALE_CHANGED)
         }
         runCatching { app.registerReceiver(profiles, profileFilter) }
@@ -260,6 +295,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun onActivityResumed() {
         dateRefreshTick++
+        // A configuration change cancels any in-flight scrub gesture; never leave the
+        // alphabet stuck visible after rotation.
+        if (alphabetVisible) alphabetVisible = false
         refreshApps()
         refreshMotionScale()
     }
@@ -286,19 +324,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private suspend fun loadAndApply() {
         val favSnapshot = favorites
         val updatingSnapshot = updatingPackages.toSet()
+        val needHints = !initialized
         val computed = withContext(Dispatchers.IO) {
             runCatching {
                 val res = repo.loadApps()
                 val byKey = res.apps.associateBy { it.key }
                 val installed = HashSet<AppKey>()
+                val notInstalled = HashSet<AppKey>()
                 for (fav in favSnapshot) {
                     if (fav.key in byKey) continue
                     when (repo.installedPresence(fav, res.profiles)) {
                         PackagePresence.INSTALLED, PackagePresence.UNKNOWN -> installed.add(fav.key)
-                        PackagePresence.NOT_INSTALLED -> Unit
+                        PackagePresence.NOT_INSTALLED -> notInstalled.add(fav.key)
                     }
                 }
-                LoadComputation(res, installed)
+                val suspended = HashSet<AppKey>()
+                for (fav in favSnapshot) {
+                    if (repo.isFavoriteSuspended(fav, res.profiles)) suspended.add(fav.key)
+                }
+                val sessions = repo.activeInstallSessionKeys()
+                val hints = if (needHints) repo.resolveDefaultHints() else emptyMap()
+                LoadComputation(res, installed, notInstalled, suspended, sessions, hints)
             }.getOrNull()
         } ?: return
         applyLoaded(computed, favSnapshot, updatingSnapshot)
@@ -319,83 +365,76 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             selectedLetter = alphabetLetters.firstOrNull() ?: 'A'
         }
         val appsByKey = loadedApps.associateBy { it.key }
-        seenInstalled.addAll(appsByKey.keys)
 
         val before = favorites
         var stored = before
         var defaultsCreated = false
         if (!initialized && firstLoad) {
-            stored = DefaultFavorites.pick(loadedApps, mainUserSerial, app.packageName)
+            stored = DefaultFavorites.pick(
+                apps = loadedApps,
+                mainUserSerial = mainUserSerial,
+                ownPackage = app.packageName,
+                preferredPackages = computed.preferredPackages,
+            )
             initialized = true
             defaultsCreated = true
         }
 
+        // Favorites added while this load was in flight are treated as temporarily
+        // unavailable rather than missing, so they cannot be purged by a stale snapshot.
+        val snapshotKeys = favSnapshot.map { it.key }.toHashSet()
         val installedKeys = HashSet(computed.installedKeys)
-        if (stored.map { it.key } != favSnapshot.map { it.key }) {
-            for (fav in stored) {
-                if (fav.key !in appsByKey && favSnapshot.none { it.key == fav.key }) {
-                    installedKeys.add(fav.key)
-                }
-            }
+        for (fav in stored) {
+            if (fav.key !in appsByKey && fav.key !in snapshotKeys) installedKeys.add(fav.key)
         }
         val updatingKeys = HashSet<AppKey>()
         for (fav in stored) {
-            if (fav.packageName in updatingPackages || fav.packageName in updatingSnapshot) {
+            val inSession = (fav.packageName to fav.userSerial) in computed.sessionKeys
+            if (fav.packageName in updatingPackages || fav.packageName in updatingSnapshot || inSession) {
                 updatingKeys.add(fav.key)
             }
         }
+        val suspendedKeys = HashSet(computed.suspendedKeys)
+        for ((key, app) in appsByKey) {
+            if (app.isSuspended) suspendedKeys.add(key)
+        }
+        suspendedAppKeys = suspendedKeys
 
-        val reconciled = FavoritesReconciler.reconcile(stored, loadedApps, installedKeys, updatingKeys)
+        val reconciled = FavoritesReconciler.reconcile(
+            favorites = stored,
+            apps = loadedApps,
+            installedKeys = installedKeys,
+            updatingKeys = updatingKeys,
+            suspendedKeys = suspendedKeys,
+        )
         val visibleKeys = reconciled.visible.map { it.key }.toHashSet()
         val hiddenKeys = reconciled.hidden.map { it.key }.toHashSet()
-
-        val now = System.currentTimeMillis()
-        val kept = ArrayList<Favorite>()
-        var nextDeadline = Long.MAX_VALUE
+        val missingKeys = HashSet<AppKey>()
         for (fav in stored) {
-            when {
-                fav.key in visibleKeys -> {
-                    missingSince.remove(fav.key)
-                    kept.add(fav)
-                }
-
-                fav.key in hiddenKeys -> {
-                    missingSince.remove(fav.key)
-                    kept.add(fav)
-                }
-
-                else -> {
-                    val wasSeen = fav.key in seenInstalled
-                    val grace = if (wasSeen) REMOVAL_GRACE_MS else FIRST_MISSING_GRACE_MS
-                    val since = missingSince.getOrPut(fav.key) { now }
-                    val deadline = since + grace
-                    if (now < deadline) {
-                        kept.add(fav)
-                        if (deadline < nextDeadline) nextDeadline = deadline
-                    } else {
-                        missingSince.remove(fav.key)
-                    }
-                }
-            }
+            if (fav.key in visibleKeys || fav.key in hiddenKeys) continue
+            if (fav.key in computed.notInstalledKeys) missingKeys.add(fav.key)
         }
 
-        val resolved = kept.map { fav ->
-            val app = appsByKey[fav.key]
-            if (app != null) {
-                fav.copy(label = app.displayLabel, isSystemApp = app.isSystemApp)
-            } else {
-                fav
-            }
-        }
-        val finalVisible = resolved.filter { it.key in appsByKey }
+        val decision = missingPolicy.evaluate(
+            missingKeys = missingKeys,
+            confirmedRemovedPackages = confirmedRemovedPackages.toSet(),
+            now = System.currentTimeMillis(),
+        )
+
+        val kept = stored.filter { it.key !in decision.confirmedRemoved }
+        val visibleByKey = reconciled.visible
+            .filter { it.key !in decision.confirmedRemoved }
+            .associateBy { it.key }
+        val resolved = kept.map { fav -> visibleByKey[fav.key] ?: fav }
+        val finalVisible = resolved.filter { it.key in visibleByKey }
 
         favorites = resolved
         visibleFavorites = finalVisible
         if (kept != before || defaultsCreated) {
             persistFavorites(resolved, initialized)
         }
-        if (nextDeadline != Long.MAX_VALUE) {
-            val waitMs = (nextDeadline - System.currentTimeMillis()).coerceAtLeast(200L)
+        decision.nextCheckAtMs?.let { deadline ->
+            val waitMs = (deadline - System.currentTimeMillis() + 60L).coerceAtLeast(200L)
             viewModelScope.launch {
                 delay(waitMs)
                 refreshApps()
@@ -427,7 +466,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
             val byKey = apps.associateBy { it.key }
             favorites.mapNotNull { fav ->
-                byKey[fav.key]?.let { app ->
+                val app = byKey[fav.key]
+                if (app == null || app.isSuspended || fav.key in suspendedAppKeys) {
+                    null
+                } else {
                     fav.copy(label = app.displayLabel, isSystemApp = app.isSystemApp)
                 }
             }
@@ -588,11 +630,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun uninstall(entry: AppEntry) {
         menuTarget = null
-        if (entry.isSystemApp || entry.isWorkProfile) return
+        if (entry.isSystemApp) return
+        val user = repo.userHandleForSerial(entry.userSerial)
+        if (user == null) {
+            showMessage("Couldn't uninstall ${entry.displayLabel}")
+            return
+        }
         val intent = Intent(
             Intent.ACTION_DELETE,
             Uri.parse("package:${entry.packageName}"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+            .putExtra(Intent.EXTRA_USER, user)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             app.startActivity(intent)
         } catch (_: Throwable) {
@@ -637,7 +686,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private companion object {
         const val PREFS_NAME = "paper"
         const val KEY_STYLE = "style"
-        const val REMOVAL_GRACE_MS = 2_500L
-        const val FIRST_MISSING_GRACE_MS = 15_000L
+        const val REMOVAL_GRACE_MS = 1_500L
     }
 }

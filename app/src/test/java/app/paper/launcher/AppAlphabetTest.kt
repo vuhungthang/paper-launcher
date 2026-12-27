@@ -11,19 +11,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppAlphabetTest {
-    private fun app(label: String, pkg: String = "pkg.$label", activity: String = "Main") =
-        AppEntry(pkg, activity, label, userSerial = 0L)
+    private fun app(
+        label: String,
+        pkg: String = "pkg.$label",
+        activity: String = "Main",
+        serial: Long = 0L,
+    ) = AppEntry(pkg, activity, label, serial)
 
     @Test
     fun baseLetter_mapsAccentsVietnameseDigitsSymbolsAndNonLatin() {
         assertEquals('D', AppAlphabet.baseLetter("Đèn"))
         assertEquals('D', AppAlphabet.baseLetter("đường"))
         assertEquals('E', AppAlphabet.baseLetter("Éclair"))
+        assertEquals('E', AppAlphabet.baseLetter("E\u0301clair"))
         assertEquals('A', AppAlphabet.baseLetter("Ångström"))
         assertEquals('O', AppAlphabet.baseLetter("Øresund"))
         assertEquals('S', AppAlphabet.baseLetter("Straße"))
-        assertEquals('#', AppAlphabet.baseLetter("3D"))
-        assertEquals('#', AppAlphabet.baseLetter("!Now"))
+        assertEquals('#', AppAlphabet.baseLetter("3M"))
+        assertEquals('#', AppAlphabet.baseLetter("#tag"))
+        assertEquals('#', AppAlphabet.baseLetter("😀 Fun"))
+        assertEquals('#', AppAlphabet.baseLetter("Греция"))
         assertEquals('#', AppAlphabet.baseLetter("日本語"))
         assertEquals('#', AppAlphabet.baseLetter(""))
         assertEquals('#', AppAlphabet.baseLetter("   "))
@@ -34,9 +41,83 @@ class AppAlphabetTest {
         assertEquals("dien thoai", TextNormalizer.normalize("Điện thoại"))
         assertEquals("cafe", TextNormalizer.normalize("Café"))
         assertEquals("ecole", TextNormalizer.normalize("ÉCOLE"))
+        assertEquals("eclair", TextNormalizer.normalize("Éclair"))
+        assertEquals("eclair", TextNormalizer.normalize("E\u0301clair"))
         assertEquals("strasse", TextNormalizer.normalize("Straße"))
         assertEquals("oresund", TextNormalizer.normalize("Øresund"))
         assertEquals("d", TextNormalizer.normalize("Đ"))
+    }
+
+    @Test
+    fun group_examSetKeepsEverythingAndSortsIntoBaseLettersAndOtherGroup() {
+        val apps = listOf(
+            app("Apple", "com.a.apple"),
+            app("Éclair", "com.a.eclair.pre"),
+            app("E\u0301clair", "com.b.eclair.combining"),
+            app("Đào", "com.a.dao"),
+            app("Đèn", "com.a.den"),
+            app("Äpfel", "com.a.apfel"),
+            app("3M", "com.a.3m"),
+            app("#tag", "com.a.tag"),
+            app("😀 Fun", "com.a.emoji"),
+            app("Греция", "com.a.greece"),
+            app("日本語", "com.a.jp"),
+            app("", "com.blank.notes"),
+            app("Notes", "com.z.notes"),
+            app("Notes", "com.a.notes"),
+        )
+
+        val sections = AppAlphabet.group(apps)
+
+        assertEquals(
+            listOf('#', 'A', 'C', 'D', 'E', 'N'),
+            sections.map { it.letter },
+        )
+        assertEquals(
+            listOf("#tag", "3M", "Греция", "日本語", "😀 Fun"),
+            sections.first { it.letter == '#' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("Äpfel", "Apple"),
+            sections.first { it.letter == 'A' }.apps.map { it.label },
+        )
+        // Blank label falls back to the package name, which starts with 'c'.
+        assertEquals(
+            listOf("com.blank.notes"),
+            sections.first { it.letter == 'C' }.apps.map { it.displayLabel },
+        )
+        assertEquals(
+            listOf("Đào", "Đèn"),
+            sections.first { it.letter == 'D' }.apps.map { it.label },
+        )
+        assertEquals(
+            listOf("com.b.eclair.combining", "com.a.eclair.pre"),
+            sections.first { it.letter == 'E' }.apps.map { it.packageName },
+        )
+        assertEquals(
+            listOf("com.a.notes", "com.z.notes"),
+            sections.first { it.letter == 'N' }.apps.map { it.packageName },
+        )
+
+        val flattened = sections.flatMap { it.apps }
+        assertEquals(apps.size, flattened.size)
+        assertEquals(apps.toSet(), flattened.toSet())
+    }
+
+    @Test
+    fun group_sortIsStableAcrossInputOrder() {
+        val apps = listOf(
+            app("Notes", "com.z.notes"),
+            app("Notes", "com.a.notes"),
+            app("Éclair", "com.a.eclair.pre"),
+            app("E\u0301clair", "com.b.eclair.combining"),
+            app("Apple", "com.a.apple"),
+            app("Äpfel", "com.a.apfel"),
+        )
+        val forward = AppAlphabet.group(apps).flatMap { section -> section.apps.map { it.key } }
+        val backward = AppAlphabet.group(apps.reversed()).flatMap { section -> section.apps.map { it.key } }
+        assertEquals(forward, backward)
+        assertEquals(apps.size, forward.size)
     }
 
     @Test
@@ -115,7 +196,7 @@ class AppAlphabetTest {
         val letterOnly = AppAlphabet.stripLetters(listOf(app("Alpha")))
         assertEquals(('A'..'Z').toList(), letterOnly)
 
-        val withOther = AppAlphabet.stripLetters(listOf(app("Alpha"), app("3D")))
+        val withOther = AppAlphabet.stripLetters(listOf(app("Alpha"), app("3M")))
         assertEquals(27, withOther.size)
         assertEquals('#', withOther.first())
         assertTrue(withOther.drop(1) == ('A'..'Z').toList())
@@ -133,6 +214,27 @@ class AppAlphabetTest {
         assertEquals(2, AppAlphabet.targetSectionIndex('Z', sections))
         assertEquals(0, AppAlphabet.targetSectionIndex('#', sections))
         assertNull(AppAlphabet.targetSectionIndex('A', emptyList()))
+    }
+
+    @Test
+    fun group_largeCatalogueKeepsEveryEntry() {
+        val apps = (1..350).map { index ->
+            val label = when (index % 5) {
+                0 -> "App ${index}"
+                1 -> "Điện ${index}"
+                2 -> "$index App"
+                3 -> "Éclair ${index}"
+                else -> "应用 ${index}"
+            }
+            app(label, pkg = "pkg.$index")
+        }
+        val sections = AppAlphabet.group(apps)
+        val flattened = sections.flatMap { it.apps }
+        assertEquals(350, flattened.size)
+        assertEquals(350, flattened.map { it.key }.toSet().size)
+        assertTrue(sections.any { it.letter == '#' })
+        assertTrue(sections.any { it.letter == 'D' })
+        assertTrue(sections.any { it.letter == 'E' })
     }
 
     @Test

@@ -31,8 +31,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -77,7 +79,7 @@ fun AllAppsScreen(
                 modifier = Modifier.padding(
                     start = startPad,
                     end = listEndPad,
-                    top = if (compactHeight) 8.dp else 72.dp,
+                    top = if (compactHeight) 8.dp else 75.dp,
                 ),
             )
             Box(
@@ -193,13 +195,15 @@ private fun AppRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 54.9.dp)
-            .then(
-                if (description != null) {
-                    Modifier.semantics { contentDescription = description }
-                } else {
-                    Modifier
-                }
-            )
+            .semantics {
+                if (description != null) contentDescription = description
+                customActions = listOf(
+                    CustomAccessibilityAction("Options for ${entry.displayLabel}") {
+                        onLongClick()
+                        true
+                    }
+                )
+            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,

@@ -13,6 +13,7 @@ data class AppEntry(
     val userSerial: Long,
     val isSystemApp: Boolean = false,
     val isWorkProfile: Boolean = false,
+    val isSuspended: Boolean = false,
 ) {
     val key: AppKey
         get() = AppKey(packageName, activityName, userSerial)

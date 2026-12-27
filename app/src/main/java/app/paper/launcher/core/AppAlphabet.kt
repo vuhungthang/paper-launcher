@@ -25,16 +25,23 @@ object AppAlphabet {
 
     fun sortKey(label: String): String = TextNormalizer.normalize(label).trim()
 
-    fun sortApps(apps: List<AppEntry>): List<AppEntry> = apps.sortedWith(
-        compareBy<AppEntry>(
-            { groupRank(baseLetter(it.label)) },
-            { sortKey(it.label) },
-            { it.label.lowercase(Locale.ROOT) },
-            { it.packageName },
-            { it.activityName },
-            { it.userSerial },
-        )
-    )
+    fun sortApps(apps: List<AppEntry>): List<AppEntry> = apps.sortedWith(compareBySafe())
+
+    private fun compareBySafe(): Comparator<AppEntry> = Comparator { left, right ->
+        val leftLabel = left.displayLabel
+        val rightLabel = right.displayLabel
+        var result = groupRank(baseLetter(leftLabel)).compareTo(groupRank(baseLetter(rightLabel)))
+        if (result != 0) return@Comparator result
+        result = sortKey(leftLabel).compareTo(sortKey(rightLabel))
+        if (result != 0) return@Comparator result
+        result = leftLabel.lowercase(Locale.ROOT).compareTo(rightLabel.lowercase(Locale.ROOT))
+        if (result != 0) return@Comparator result
+        result = left.packageName.compareTo(right.packageName)
+        if (result != 0) return@Comparator result
+        result = left.activityName.compareTo(right.activityName)
+        if (result != 0) return@Comparator result
+        left.userSerial.compareTo(right.userSerial)
+    }
 
     fun group(apps: List<AppEntry>): List<AppSection> {
         val sorted = sortApps(apps)
@@ -42,7 +49,7 @@ object AppAlphabet {
         var currentLetter: Char? = null
         var currentApps = ArrayList<AppEntry>()
         for (app in sorted) {
-            val letter = baseLetter(app.label)
+            val letter = baseLetter(app.displayLabel)
             if (letter != currentLetter) {
                 if (currentLetter != null) sections.add(AppSection(currentLetter, currentApps))
                 currentLetter = letter
@@ -55,13 +62,16 @@ object AppAlphabet {
     }
 
     fun stripLetters(apps: List<AppEntry>): List<Char> = buildList {
-        if (apps.any { baseLetter(it.label) == OTHER_LETTER }) add(OTHER_LETTER)
+        if (apps.any { baseLetter(it.displayLabel) == OTHER_LETTER }) add(OTHER_LETTER)
         for (ch in 'A'..'Z') add(ch)
     }
 
     fun targetSectionIndex(letter: Char, sections: List<AppSection>): Int? {
         if (sections.isEmpty()) return null
-        val exact = sections.indexOfFirst { it.letter == letter.uppercaseChar() || (letter == OTHER_LETTER && it.letter == OTHER_LETTER) }
+        val normalized = letter.uppercaseChar()
+        val exact = sections.indexOfFirst { section ->
+            if (normalized == OTHER_LETTER) section.letter == OTHER_LETTER else section.letter == normalized
+        }
         if (exact >= 0) return exact
         val rank = groupRank(letter)
         val next = sections.indexOfFirst { groupRank(it.letter) > rank }

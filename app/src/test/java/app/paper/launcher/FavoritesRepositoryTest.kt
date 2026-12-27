@@ -1,9 +1,12 @@
 package app.paper.launcher
 
+import app.paper.launcher.core.DecodeResult
+import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.FavoritesCodec
 import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.FavoritesStorage
+import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,12 +69,36 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun load_damagedPrimary_fallsBackToBackupAndHeals() {
-        val storage = FakeStorage(primary = "corrupted!!!", backup = FavoritesCodec.encode(data))
+    fun load_damagedWrongTypePrimary_fallsBackToBackupAndHeals() {
+        val storage = FakeStorage(primary = "{\"wrong\": \"type\"}", backup = FavoritesCodec.encode(data))
         val repo = FavoritesRepository(storage)
-        val loaded = repo.load()
-        assertEquals(data, loaded)
+        assertEquals(data, repo.load())
         assertEquals(FavoritesCodec.encode(data), storage.primary)
+    }
+
+    @Test
+    fun load_truncatedPrimaryWithNoReadableFavorites_fallsBackToBackup() {
+        val truncated = "${FavoritesCodec.HEADER}\ninitialized=1\nfavorite=partial"
+        val storage = FakeStorage(primary = truncated, backup = FavoritesCodec.encode(data))
+        assertEquals(data, FavoritesRepository(storage).load())
+    }
+
+    @Test
+    fun load_partialPrimaryWithReadableFavorites_keepsThemEvenIfBackupHasMore() {
+        val partial = FavoritesCodec.encode(FavoritesData(true, listOf(data.favorites[0]))).trimEnd('\n') +
+            "\nfavorite=broken"
+        val storage = FakeStorage(primary = partial, backup = FavoritesCodec.encode(data))
+        val loaded = FavoritesRepository(storage).load()
+        assertEquals(listOf("pkg.phone"), loaded.favorites.map { it.packageName })
+    }
+
+    @Test
+    fun load_validEmptyPrimaryWithCleanBackup_doesNotResurrectOldFavorites() {
+        val empty = FavoritesCodec.encode(FavoritesData(true, emptyList()))
+        val storage = FakeStorage(primary = empty, backup = FavoritesCodec.encode(data))
+        val loaded = FavoritesRepository(storage).load()
+        assertTrue(loaded.favorites.isEmpty())
+        assertTrue(loaded.initialized)
     }
 
     @Test
@@ -108,7 +135,32 @@ class FavoritesRepositoryTest {
         val storage = FakeStorage()
         val many = FavoritesData(true, (1..8).map { Favorite("p$it", "Main", "App $it", 0L) })
         FavoritesRepository(storage).save(many)
-        val decoded = FavoritesCodec.decode(storage.primary) as app.paper.launcher.core.DecodeResult.Valid
+        val decoded = FavoritesCodec.decode(storage.primary) as DecodeResult.Valid
         assertEquals(6, decoded.data.favorites.size)
+    }
+
+    @Test
+    fun editsPersistAcrossRepositoryInstancesAndStayWithinSix() {
+        val storage = FakeStorage()
+        val first = FavoritesRepository(storage)
+        var list = emptyList<Favorite>()
+        for (index in 1..6) {
+            list = FavoriteListOps.add(
+                list,
+                AppEntry("pkg.$index", "Activity$index", "App $index", 0L),
+            )
+        }
+        assertEquals(6, list.size)
+        list = FavoriteListOps.replace(list, 2, AppEntry("pkg.new", "Main", "New", 0L))
+        list = FavoriteListOps.move(list, 0, 4)
+        list = FavoriteListOps.remove(list, list.first().key)
+        assertEquals(5, list.size)
+        first.save(FavoritesData(initialized = true, favorites = list))
+
+        val reloaded = FavoritesRepository(storage).load()
+        assertEquals(list, reloaded.favorites)
+        assertTrue(reloaded.initialized)
+        assertTrue(reloaded.favorites.size <= FavoriteListOps.MAX)
+        assertEquals(list.map { it.key }.toSet().size, reloaded.favorites.size)
     }
 }

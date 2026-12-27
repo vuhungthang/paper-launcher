@@ -67,14 +67,8 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
             )
             Spacer(Modifier.height(8.dp))
             MenuAction("App info", look) { vm.openAppInfo(entry) }
-            if (!entry.isSystemApp && !entry.isWorkProfile) {
+            if (!entry.isSystemApp) {
                 MenuAction("Uninstall", look) { vm.uninstall(entry) }
-            } else if (entry.isWorkProfile) {
-                BasicText(
-                    text = "Work app — use App info to manage or remove it.",
-                    style = PaperType.secondary(look, 13f),
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
             } else {
                 BasicText(
                     text = "System app — cannot be uninstalled.",

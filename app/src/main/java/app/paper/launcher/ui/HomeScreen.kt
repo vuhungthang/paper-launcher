@@ -104,7 +104,16 @@ fun HomeScreen(
                     compact = false,
                     showMark = true,
                     onClick = vm::openAllApps,
-                    modifier = Modifier.padding(start = startPad, end = 24.dp + insets.end, top = topPad),
+                    modifier = Modifier
+                        .padding(start = startPad, end = 24.dp + insets.end, top = topPad)
+                        .semantics {
+                            customActions = listOf(
+                                CustomAccessibilityAction("Home options") {
+                                    vm.openOptions()
+                                    true
+                                }
+                            )
+                        },
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(
@@ -167,13 +176,15 @@ private fun FavoriteRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 50.3.dp)
-            .then(
-                if (description != null) {
-                    Modifier.semantics { contentDescription = description }
-                } else {
-                    Modifier
-                }
-            )
+            .semantics {
+                if (description != null) contentDescription = description
+                customActions = listOf(
+                    CustomAccessibilityAction("Options for ${entry.displayLabel}") {
+                        onLongClick()
+                        true
+                    }
+                )
+            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
