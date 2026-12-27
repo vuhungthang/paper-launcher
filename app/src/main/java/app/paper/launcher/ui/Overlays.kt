@@ -31,6 +31,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +53,8 @@ import app.paper.launcher.core.CalendarStyle
 import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
+import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
 import app.paper.launcher.core.OverlayInsets
@@ -130,6 +134,17 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         vm.onRoleRequestFinished(result.resultCode)
+    }
+    val fontResolver = LocalFontFamilyResolver.current
+    LaunchedEffect(fontResolver) {
+        LetteringStyle.entries
+            .filter { LetteringPolicy.usesHandwrittenHeader(it) }
+            .forEach { style ->
+                try {
+                    fontResolver.preload(PaperFonts.lettering(style))
+                } catch (_: Throwable) {
+                }
+            }
     }
     Column(
         modifier = Modifier
@@ -213,6 +228,19 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             look = look,
             onSelect = { index -> vm.updateCalendarStyle(CalendarStyle.entries[index]) },
         )
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("Lettering", look)
+        OptionGroup(
+            options = listOf(
+                ChoiceOption("Print", "Print", vm.letteringStyle == LetteringStyle.PRINT, LetteringStyle.PRINT),
+                ChoiceOption("Patrick", "Patrick", vm.letteringStyle == LetteringStyle.PATRICK, LetteringStyle.PATRICK),
+                ChoiceOption("Dancing", "Dancing", vm.letteringStyle == LetteringStyle.DANCING, LetteringStyle.DANCING),
+                ChoiceOption("Caveat", "Caveat", vm.letteringStyle == LetteringStyle.CAVEAT, LetteringStyle.CAVEAT),
+                ChoiceOption("Reenie", "Reenie", vm.letteringStyle == LetteringStyle.REENIE, LetteringStyle.REENIE),
+            ),
+            look = look,
+            onSelect = { index -> vm.updateLetteringStyle(LetteringStyle.entries[index]) },
+        )
         Spacer(Modifier.height(28.dp))
         SectionLabel("Favorites", look)
         if (vm.favorites.isEmpty()) {
@@ -256,6 +284,7 @@ private data class ChoiceOption(
     val label: String,
     val description: String,
     val selected: Boolean,
+    val lettering: LetteringStyle? = null,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -276,6 +305,7 @@ private fun OptionGroup(
                 selected = option.selected,
                 look = look,
                 description = option.description,
+                lettering = option.lettering,
             ) { onSelect(index) }
         }
     }
@@ -295,9 +325,26 @@ private fun StyleOption(
     selected: Boolean,
     look: PaperLook,
     description: String? = null,
+    lettering: LetteringStyle? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val alpha = if (selected) 1f else PaperLooks.secondaryInkAlpha
+    val textStyle = if (lettering != null && LetteringPolicy.usesHandwrittenHeader(lettering)) {
+        PaperType.lettering(
+            look = look,
+            style = lettering,
+            size = 18f,
+            alpha = alpha,
+            weight = if (selected) 600 else 400,
+        )
+    } else {
+        PaperType.app(
+            look = look,
+            size = 18f,
+            alpha = alpha,
+        ).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(if (selected) 600 else 400))
+    }
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -315,11 +362,12 @@ private fun StyleOption(
     ) {
         BasicText(
             text = label,
-            style = PaperType.app(
-                look = look,
-                size = 18f,
-                alpha = if (selected) 1f else PaperLooks.secondaryInkAlpha,
-            ).copy(fontWeight = androidx.compose.ui.text.font.FontWeight(if (selected) 600 else 400)),
+            style = textStyle,
+            overflow = if (lettering != null && LetteringPolicy.usesHandwrittenHeader(lettering)) {
+                TextOverflow.Visible
+            } else {
+                TextOverflow.Clip
+            },
         )
     }
 }

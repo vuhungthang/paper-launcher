@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import app.paper.launcher.core.DateFormatting
 import app.paper.launcher.core.HeaderFormatting
+import app.paper.launcher.core.LetteringPolicy
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.TimeScheduling
 import app.paper.launcher.platform.AndroidDatePatternProvider
@@ -60,7 +61,10 @@ fun PaperApp(vm: LauncherViewModel) {
     val insets = rememberInsets()
 
     val locale = LocalConfiguration.current.locales[0]
-    val defaultHeader = HeaderFormatting.usesDefaultHeader(vm.clockStyle, vm.calendarStyle)
+    val lettering = remember(vm.letteringStyle, locale) {
+        LetteringPolicy.resolve(vm.letteringStyle, locale)
+    }
+    val defaultHeader = LetteringPolicy.usesDefaultHeader(vm.clockStyle, vm.calendarStyle, lettering)
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
     var hourFormatTick by remember { mutableIntStateOf(0) }
     var timeRefreshTick by remember { mutableIntStateOf(0) }
@@ -179,6 +183,7 @@ fun PaperApp(vm: LauncherViewModel) {
                         vm = vm,
                         look = look,
                         labels = labels,
+                        lettering = lettering,
                         now = homeNow,
                         locale = locale,
                         is24Hour = is24Hour,

@@ -3,6 +3,7 @@ package app.paper.launcher
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -158,5 +159,43 @@ class BundledFontTest {
         assertTrue(inter.contains("Version 1.1"))
         assertTrue(newsreader.contains("SIL Open Font License"))
         assertTrue(newsreader.contains("Version 1.1"))
+    }
+
+    private fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { byte -> "%02x".format(byte) }
+
+    @Test
+    fun handwritingFontsAndLicensesAreBundledUnmodified() {
+        val fonts = mapOf(
+            "patrick_hand_regular.ttf" to "0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc",
+            "dancing_script_wght.ttf" to "21808625578fe8d8cd10cb684be546dca077b27cd03a53a2f1ec11dc743c924c",
+            "caveat_wght.ttf" to "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+            "reenie_beanie.ttf" to "0ea608aa325bf9e11c9590cc0b63dcf7cd215e270784f1ebbe6fad4927b31ff8",
+        )
+        val licenses = mapOf(
+            "OFL-patrickhand.txt" to "377f4f9c19e935228552478eb68cc2ed82910988a60ba60e2ac73b09f32d02d1",
+            "OFL-dancingscript.txt" to "6f090277c00af96651ce6dbcc38ff1591047a3bffef486e80b6a32e8276a8201",
+            "OFL-caveat.txt" to "1f9d81d094273d82f3898a1ee8b598a717d050ecbf5ff7bede105b704880157b",
+            "OFL-reeniebeanie.txt" to "fbb941b371c6348ee2572ce8c78fb66128a61885f960dec1906c4e44ca4b4d3c",
+        )
+        val theme = projectFile("src/main/java/app/paper/launcher/ui/PaperTheme.kt").readText()
+        for ((name, expectedHash) in fonts) {
+            val file = projectFile("src/main/res/font/$name")
+            assertTrue("Missing handwritten font $name", file.length() > 0)
+            assertEquals("$name must stay unmodified", expectedHash, sha256(file))
+            assertTrue(
+                "PaperTheme missing R.font.${name.removeSuffix(".ttf")}",
+                theme.contains("R.font.${name.removeSuffix(".ttf")}"),
+            )
+        }
+        for ((name, expectedHash) in licenses) {
+            val file = projectFile("src/main/assets/licenses/$name")
+            val text = file.readText()
+            assertTrue("$name missing license header", text.contains("SIL Open Font License"))
+            assertTrue("$name missing version", text.contains("Version 1.1"))
+            assertEquals("$name must stay unmodified", expectedHash, sha256(file))
+        }
+        assertFalse(theme.contains("FontVariation"))
     }
 }

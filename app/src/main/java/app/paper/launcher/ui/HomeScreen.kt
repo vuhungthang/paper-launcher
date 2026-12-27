@@ -48,7 +48,8 @@ import app.paper.launcher.core.DateLabels
 import app.paper.launcher.core.HomeCompactLayout
 import app.paper.launcher.core.HomeGestures
 import app.paper.launcher.core.HomeMetrics
-import app.paper.launcher.core.HeaderFormatting
+import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
@@ -61,6 +62,7 @@ fun HomeScreen(
     vm: LauncherViewModel,
     look: PaperLook,
     labels: DateLabels,
+    lettering: LetteringStyle,
     now: ZonedDateTime,
     locale: Locale,
     is24Hour: Boolean,
@@ -84,7 +86,7 @@ fun HomeScreen(
             bottomGapDp = HomeMetrics.BOTTOM_GAP_DP,
         )
         val visibleFavorites = vm.visibleFavorites
-        val defaultHeader = HeaderFormatting.usesDefaultHeader(vm.clockStyle, vm.calendarStyle)
+        val defaultHeader = LetteringPolicy.usesDefaultHeader(vm.clockStyle, vm.calendarStyle, lettering)
         val dispatchHeaderAction: (Boolean) -> Unit = remember(vm) {
             { longPress ->
                 when (HomeGestures.headerAction(longPress)) {
@@ -103,6 +105,7 @@ fun HomeScreen(
             rememberHomeHeaderState(
                 clockStyle = vm.clockStyle,
                 calendarStyle = vm.calendarStyle,
+                lettering = lettering,
                 look = look,
                 labels = labels,
                 now = now,

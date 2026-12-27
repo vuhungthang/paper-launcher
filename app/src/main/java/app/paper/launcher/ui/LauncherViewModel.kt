@@ -49,6 +49,7 @@ import app.paper.launcher.core.FavoritesLoadRetry
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.HeaderTapGuard
+import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
@@ -90,6 +91,7 @@ private data class StartupInfo(
     val style: StyleSetting,
     val clock: ClockStyle,
     val calendar: CalendarStyle,
+    val lettering: LetteringStyle,
     val mainUserSerial: Long,
     val animatorScale: Float,
     val roleHeld: Boolean,
@@ -118,6 +120,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var clockStyle by mutableStateOf(ClockStyle.DEFAULT)
         private set
     var calendarStyle by mutableStateOf(CalendarStyle.DEFAULT)
+        private set
+    var letteringStyle by mutableStateOf(LetteringStyle.DEFAULT)
         private set
     var activityResumed by mutableStateOf(false)
         private set
@@ -192,6 +196,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var styleChosen = false
     private var clockChosen = false
     private var calendarChosen = false
+    private var letteringChosen = false
     private var settledCheckJob: Job? = null
     private var lastFullCheckElapsedRealtimeMs: Long? = null
     private var fullGrouping: AppListGrouping = AppListGrouping.EMPTY
@@ -293,13 +298,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val storedCalendar = CalendarStyle.fromStored(
                 runCatching { prefs.getString(KEY_CALENDAR, null) }.getOrNull()
             )
+            val storedLettering = LetteringStyle.fromStored(
+                runCatching { prefs.getString(KEY_LETTERING, null) }.getOrNull()
+            )
             val serial = repo.mainUserSerial()
             val scale = runCatching {
                 Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             }.getOrDefault(1f)
             val roleHeld = repo.isDefaultHome()
             val chooseHint = runCatching { prefs.getBoolean(KEY_CHOOSE_HOME_SETTINGS, false) }.getOrDefault(false)
-            StartupInfo(storedStyle, storedClock, storedCalendar, serial, scale, roleHeld, chooseHint)
+            StartupInfo(storedStyle, storedClock, storedCalendar, storedLettering, serial, scale, roleHeld, chooseHint)
         }
         if (!styleChosen) {
             val resolved = StoredChoicePolicy.resolve(style, startup.style, styleChosen)
@@ -312,6 +320,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (!calendarChosen) {
             val resolved = StoredChoicePolicy.resolve(calendarStyle, startup.calendar, calendarChosen)
             if (calendarStyle != resolved) calendarStyle = resolved
+        }
+        if (!letteringChosen) {
+            val resolved = StoredChoicePolicy.resolve(letteringStyle, startup.lettering, letteringChosen)
+            if (letteringStyle != resolved) letteringStyle = resolved
         }
         if (mainUserSerial != startup.mainUserSerial) mainUserSerial = startup.mainUserSerial
         val motionReduced = Motion.effectiveDuration(startup.animatorScale) == 0
@@ -801,6 +813,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         persistSetting(KEY_CALENDAR, newStyle.stored)
     }
 
+    fun updateLetteringStyle(newStyle: LetteringStyle) {
+        letteringChosen = true
+        if (letteringStyle != newStyle) letteringStyle = newStyle
+        persistSetting(KEY_LETTERING, newStyle.stored)
+    }
+
     private fun persistSetting(key: String, value: Any) {
         settingsQueue.addLast(PreferenceWrite(key, value))
         if (settingsWriteJob?.isActive == true) return
@@ -1178,6 +1196,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         const val KEY_STYLE = "style"
         const val KEY_CLOCK = "clock"
         const val KEY_CALENDAR = "calendar"
+        const val KEY_LETTERING = "lettering"
         const val KEY_CHOOSE_HOME_SETTINGS = "choose_home_settings"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
     }

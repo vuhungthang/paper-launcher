@@ -3,6 +3,7 @@ package app.paper.launcher
 import app.paper.launcher.core.CalendarStyle
 import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.HomeCompactLayout
+import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.StoredChoicePolicy
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.core.TimeWords
@@ -61,12 +62,20 @@ class HeaderSettingTest {
     fun storedValuesParseWithDefaultsForMissingOrUnknown() {
         assertEquals(ClockStyle.NONE, ClockStyle.DEFAULT)
         assertEquals(CalendarStyle.FULL, CalendarStyle.DEFAULT)
+        assertEquals(LetteringStyle.PRINT, LetteringStyle.DEFAULT)
         assertEquals(ClockStyle.NONE, ClockStyle.fromStored(null))
         assertEquals(CalendarStyle.FULL, CalendarStyle.fromStored(null))
+        assertEquals(LetteringStyle.PRINT, LetteringStyle.fromStored(null))
         assertEquals(ClockStyle.NONE, ClockStyle.fromStored(""))
         assertEquals(CalendarStyle.FULL, CalendarStyle.fromStored("  "))
+        assertEquals(LetteringStyle.PRINT, LetteringStyle.fromStored("  "))
         assertEquals(ClockStyle.NONE, ClockStyle.fromStored("garbage"))
         assertEquals(CalendarStyle.FULL, CalendarStyle.fromStored("year-grid"))
+        assertEquals(LetteringStyle.PRINT, LetteringStyle.fromStored("garbage"))
+        assertEquals(LetteringStyle.PATRICK, LetteringStyle.fromStored("PATRICK"))
+        assertEquals(LetteringStyle.DANCING, LetteringStyle.fromStored(" dancing "))
+        assertEquals(LetteringStyle.CAVEAT, LetteringStyle.fromStored("Caveat"))
+        assertEquals(LetteringStyle.REENIE, LetteringStyle.fromStored("reEnie"))
         assertEquals(ClockStyle.DIGITAL, ClockStyle.fromStored("DIGITAL"))
         assertEquals(ClockStyle.WORDS, ClockStyle.fromStored(" words "))
         assertEquals(ClockStyle.ANALOG, ClockStyle.fromStored("analog"))
@@ -122,6 +131,22 @@ class HeaderSettingTest {
             StoredChoicePolicy.resolve(
                 current = CalendarStyle.WEEK,
                 stored = CalendarStyle.MONTH,
+                touched = true,
+            ),
+        )
+        assertEquals(
+            LetteringStyle.DANCING,
+            StoredChoicePolicy.resolve(
+                current = LetteringStyle.CAVEAT,
+                stored = LetteringStyle.DANCING,
+                touched = false,
+            ),
+        )
+        assertEquals(
+            LetteringStyle.CAVEAT,
+            StoredChoicePolicy.resolve(
+                current = LetteringStyle.CAVEAT,
+                stored = LetteringStyle.DANCING,
                 touched = true,
             ),
         )

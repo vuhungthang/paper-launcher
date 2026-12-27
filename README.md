@@ -260,7 +260,24 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    height. Any clock combines with any
    calendar using the existing Inter/Newsreader fonts, ink/accent colours and spacing:
    no cards, borders, icons, new colours, calendar events, `READ_CALENDAR` or permissions.
-   Today is marked by weight 600 plus a small accent underline, never colour alone. Words is
+   **LETTERING** adds Print (default), Patrick, Dancing, Caveat and Reenie to the home
+   header only; each Options label is drawn in its own font so the list previews it.
+   Lettering applies to Digital/Words clocks, all four calendars, weekday letters and day
+   numbers in all 16 clock/calendar combinations and all four looks; app names, search,
+   menus, other options text and the All-apps header stay Print. Print keeps the original
+   pixels. Real TTF cmap coverage decides per locale: if the chosen font lacks any letter
+   or digit in the locale's weekday/month names or digits, the whole header uses Patrick
+   Hand when it covers them, otherwise Print (for example Vietnamese weekdays fall from
+   Caveat/Reenie to Patrick, while Arabic text/Arabic-Indic digits fall to Print); never
+   mixes fonts in one header. Handwriting sizes use per-font scale/line-height metrics
+   matched to Print's x-height/cap-height, measured reserves and existing shrink/fallback
+   order. Week/Month today uses a fixed uneven pen-circle path instead of the underline;
+   Analog uses fixed uneven pen strokes for face, 12 ticks and hands. Shapes are
+   deterministic, one ink colour from the look, with no extra texture/animation. Lettering
+   is stored under `lettering` with unknown/corrupt values falling back to Print; the
+   chosen font is resolved lazily at start and the other handwritten fonts preload only
+   when Options opens. Today is marked by weight 600 plus a small accent underline
+   (Print), never colour alone. Words is
    English-only (`locale.language == "en"`); other locales fall back to Digital. Exact
    Words rule: `00:00` = "midnight", `12:00` = "noon"; at minute 0 = "<hour> o'clock";
    15 = "quarter past <hour>"; 30 = "half past <hour>"; 45 = "quarter to <next hour>";
@@ -295,9 +312,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    combined time + date description (grid cells are cleared from semantics; no live region
    and no per-minute announcement; 12-hour TalkBack time includes AM/PM while the visible
    clock omits it), and keeps the existing tap/all-apps action plus, on home, the long-click
-   "Options" action; the All-apps header keeps only its tap back to favorites. Choices use the existing `paper` SharedPreferences store (keys `clock` and
-   `calendar`); missing/unknown stored values fall back to None/Full date and existing
-   installs keep the defaults. Style, clock and calendar preference writes share one
+   "Options" action; the All-apps header keeps only its tap back to favorites. Choices use
+   the existing `paper` SharedPreferences store (keys `clock`, `calendar` and `lettering`);
+   missing/unknown stored values fall back to None/Full date/Print and existing installs
+   keep the defaults. Style, clock, calendar and lettering preference writes share one
    serialized writer (ordered commits), and startup values never overwrite a choice the
    user already made before startup completed. The all-apps header keeps its existing look and pixels; its
    date header is now a button with the action label "Back to favorites" that returns home
@@ -443,10 +461,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Paper is not default, **Set as default launcher** near the top above Style (role dialog
    via `RoleManager` with the settings fallbacks described above; absent when default);
    the Mono/Paper switch (one selectable control group; applies immediately and is
-   persisted with `commit()` off the main thread); two quiet option rows below Style for
-   **CLOCK** (None / Digital / Words / Analog) and **CALENDAR** (visible labels Full /
+   persisted with `commit()` off the main thread); three quiet option rows below Style for
+   **CLOCK** (None / Digital / Words / Analog), **CALENDAR** (visible labels Full /
    Short / Week / Month so the row fits on one line on a 411 dp phone, with TalkBack
-   descriptions Full date / Short date / Week / Month), in the same quiet
+   descriptions Full date / Short date / Week / Month) and **LETTERING** (Print / Patrick /
+   Dancing / Caveat / Reenie, each label drawn in its own font), in the same quiet
    selected/unselected text style as Mono/Paper and
    persisted through the same preference store; the favorite editor (up/down reorder,
    Replace, Remove, Add with searchable app picker; hidden/overflow entries are labelled
@@ -468,7 +487,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    Newsreader and Inter are bundled as static TTFs, one file per weight/style actually
    used (Inter 400/450/500/600/700; Newsreader normal 400/450, italic 400), instanced from
    the official OFL variable fonts with fontTools and carrying no variation tables; their
-   OFL texts are in `assets/licenses/`. Edge to edge with readable system bar icons in all
+   OFL texts are in `assets/licenses/`. The four handwriting files (Patrick Hand, Dancing
+   Script, Caveat, Reenie Beanie) are copied unmodified from the provided sources with
+   their OFL texts in `assets/licenses/`; only the selected handwritten font is resolved
+   for the home header at start. Edge to edge with readable system bar icons in all
    four looks; real
    insets avoid the camera hole and gesture bar; nothing is faked or drawn over them.
    `res/xml/data_extraction_rules.xml` excludes all nine backup domains (`root`, `file`,
@@ -673,6 +695,31 @@ APK:
 | `assets/licenses/OFL-Inter.txt` | <https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt> | `5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57` |
 | `assets/licenses/OFL-Newsreader.txt` | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/OFL.txt> | `fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8` |
 
+Handwriting fonts were provided locally, copied byte-for-byte into `res/font/` with
+Android-safe resource names (no subsetting, renaming or modification), with their OFL
+1.1 licence texts unchanged in `assets/licenses/`. Dancing Script and Caveat remain the
+original variable files; Compose's Android resource loader uses their default `wght=400`
+instance (no `FontVariation` is used). `PaperFonts` loads each family lazily; `BundledFontTest`
+also checks the new fonts and licences are bundled.
+
+| Source file | Bundled resource | SHA-256 | Licence asset |
+|---|---|---|---|
+| `PatrickHand-Regular.ttf` | `res/font/patrick_hand_regular.ttf` | `0f173b3e6cb6d1af25babf7f0057c5ac4ee11f9992b0469bb817e967ef4ad0fc` | `assets/licenses/OFL-patrickhand.txt` |
+| `DancingScript-wght.ttf` | `res/font/dancing_script_wght.ttf` | `21808625578fe8d8cd10cb684be546dca077b27cd03a53a2f1ec11dc743c924c` | `assets/licenses/OFL-dancingscript.txt` |
+| `Caveat-wght.ttf` | `res/font/caveat_wght.ttf` | `0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988` | `assets/licenses/OFL-caveat.txt` |
+| `ReenieBeanie.ttf` | `res/font/reenie_beanie.ttf` | `0ea608aa325bf9e11c9590cc0b63dcf7cd215e270784f1ebbe6fad4927b31ff8` | `assets/licenses/OFL-reeniebeanie.txt` |
+
+Verified real glyph coverage (cmap letter/digit ranges, tested by `LetteringPolicy`):
+Patrick Hand and Dancing Script cover all 146 Vietnamese precomposed letters plus English
+and ASCII; Caveat covers Vietnamese month text (`tháng 12`) and English but lacks 80
+Vietnamese letters (including weekday letters `ư ả ậ ủ ứ`); Reenie Beanie covers English
+and month text but lacks 98 Vietnamese letters (also `ư ả ậ ủ ứ`); none of the four has
+Arabic letters (U+0600–06FF ranges), Arabic-Indic/Persian digits (U+0660–0669,
+U+06F0–06F9) or Thai digits (U+0E50–0E59). Caveat also covers many Cyrillic ranges;
+all four cover ASCII printable characters. `LetteringPolicy` resolves a missing chosen
+font to Patrick Hand when it covers the locale's weekday/month/digit text, otherwise
+Print.
+
 ## Robustness and data safety
 
 - **Favorites file format** (`FavoritesCodec`, versioned `paper-favorites-v1`): header line,
@@ -757,6 +804,9 @@ app/src/main/java/app/paper/launcher/
     HomeGestures.kt                 favorites-overflow scroll policy, edge/swipe threshold,
                                     long-press movement cancellation, header tap/long-press
                                     action mapping
+    LetteringPolicy.kt              LetteringStyle stored values, real TTF cmap ranges
+                                    (letter/digit), locale text fallback to Patrick/Print,
+                                    per-font size/line-height metrics, default-header check
     AccessibilityLabels.kt          row/date accessibility label composition, home header
                                     long-click "Options" label
     SettingsIntentPolicy.kt         explicit settings target only for resolved system apps
@@ -805,18 +855,20 @@ app/src/main/java/app/paper/launcher/
   ui/
     LauncherViewModel.kt            state with equality guards, IO/Default coroutines,
                                     refresh queue, resume checks, role state/dialog result,
-                                    clock/calendar/style choices with one serialized
+                                    clock/calendar/style/lettering choices with one serialized
                                     preference writer, startup choice protection, ordered
                                     save queue, pending edits, full-removal matching,
                                     computed grouping reuse, scrub cancellation signal,
                                     settings intents resolved/explicit for system apps,
                                     callbacks/broadcasts, actions
-    PaperTheme.kt                   four looks, static font families per used weight
+    PaperTheme.kt                   four looks, static font families per used weight,
+                                    lazy handwriting families and scaled lettering style
     PaperApp.kt                     edge-to-edge, system bars, date/time broadcasts (labels
                                     formatted with platform best pattern + locale digits),
-                                    12/24 observer re-read on resume, resume-aware looping
-                                    minute/midnight scheduling with wake margin, stable
-                                    default-header params, back handling, overlays
+                                    lettering locale resolution, 12/24 observer re-read on
+                                    resume, resume-aware looping minute/midnight scheduling
+                                    with wake margin, stable default-header params, back
+                                    handling, overlays
     Components.kt                   insets, mark, paper surface/grain (one shared cached
                                     brush per dark/light look), date header (configurable
                                     action label and optional home-only long press), actions,
@@ -826,8 +878,10 @@ app/src/main/java/app/paper/launcher/
                                     (same timeout/haptic/action path as empty space),
                                     swipe up / long-press empty space
     HomeHeader.kt                   TextMeasurer header selection, digital/words/analog
-                                    clock, fixed Words/Digital reserved heights, empty-
-                                    hint height, full/short/week/month calendar, single semantics
+                                    clock (handmade pen face/ticks/hands for handwriting),
+                                    fixed Words/Digital reserved heights, empty-hint height,
+                                    full/short/week/month calendar with lettering styles,
+                                    pen-circle today mark, single semantics
     AllAppsScreen.kt                compact date header (tap = Back to favorites via goHome),
                                     search, grouped LazyColumn, scroll-to-letter, clears
                                     search focus when opening an app menu from a row
@@ -837,16 +891,17 @@ app/src/main/java/app/paper/launcher/
                                     scrub cancellation when All apps is left / inactive
     Overlays.kt                     context menu (IME-padded keyboard-safe bottom sheet),
                                     home options panel (RoleManager top row,
-                                    CLOCK/CALENDAR option rows, ActivityResult launcher),
-                                    favourite picker
+                                    CLOCK/CALENDAR/LETTERING option rows with per-font
+                                    preview labels and handwritten-font preload,
+                                    ActivityResult launcher), favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 218 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 224 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (218 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (224 tests per
 variant, JUnit 4):
 
 - `AccessibilityLabelsTest` (3): work-profile suffix only for work apps, date button label
@@ -855,9 +910,10 @@ variant, JUnit 4):
   inset, keyboard-hidden keeps navigation-bar inset and clamps negative values.
 - `TimeWordsTest` (3): noon/midnight, quarter/half/past/to wording including 9:40 and
   9:59, and widest candidate phrases used to reserve the Words header height.
-- `HeaderSettingTest` (2): ClockStyle/CalendarStyle defaults and stored-value parsing
-  (missing/blank/garbage fall back to None/Full date; case/whitespace parsed), and
-  StoredChoicePolicy protects a user choice from a late startup value for style/clock/calendar.
+- `HeaderSettingTest` (2): ClockStyle/CalendarStyle/LetteringStyle defaults and stored-value
+  parsing (missing/blank/garbage fall back to None/Full date/Print; case/whitespace
+  parsed), and StoredChoicePolicy protects a user choice from a late startup value for
+  style/clock/calendar/lettering.
 - `HomeCompactHeaderHeightTest` (2): requiredFavoritesHeightDp from compact/normal
   HomeCompactLayout/HomeMetrics values, zero favorites, and empty-favorites hint height
   included when there are no favorites.
@@ -877,6 +933,11 @@ variant, JUnit 4):
   landing on the minute boundary (rounding up, wake margin).
 - `HeaderTapGuardTest` (2): first/after-guard taps allowed, guard at least the 160 ms
   transition, fast repeated taps blocked in either direction, conservative negative delta.
+- `LetteringPolicyTest` (5): English weekday/month/clock text covered by all four
+  handwriting fonts, Vietnamese weekday+month text falls back from Caveat/Reenie to
+  Patrick Hand while Patrick/Dancing cover all 146 Vietnamese letters and month-only text
+  is covered, Arabic text/digits fall back to Print for every font, per-font size scales
+  target Print with safe line boxes, and the default header predicate requires Print.
 - `AllAppsAndPickerSyncTest` (4): picker filters precomputed keys for current query only,
   all-apps grouping always matches current query with no stale sections, live valid letter
   selection is not overwritten by a load, computed grouping reused only while its query
@@ -918,9 +979,9 @@ variant, JUnit 4):
   state is known and the app is not a system app.
 - `AppSearchTest` (9): case/accent/combining/Vietnamese, digits, emoji, blank-label package
   fallback, duplicate Notes, empty query, whitespace, no match.
-- `BundledFontTest` (4): static TTF `OS/2` weight classes, absence of variation tables,
+- `BundledFontTest` (5): static TTF `OS/2` weight classes, absence of variation tables,
   distinct glyph advance widths per weight/italic, static `PaperTheme` mapping, bundled
-  OFL texts.
+  OFL texts, and new handwriting fonts/licences presence.
 - `DateFormattingTest` (8): weekday/month formatting, timezone crossing midnight, date
   boundary at midnight, rounded-up next-midnight delay (including sub-millisecond
   remainders), locale, platform best-pattern order (US unchanged, en-GB "27 December",
@@ -1111,6 +1172,13 @@ the Pixel 7 in the later device step:
 - Explicit settings fallbacks on device: HOME_SETTINGS/APPLICATION_DETAILS_SETTINGS resolve
   through the added `<queries>` to system Settings and open explicitly, and a hypothetical
   non-system resolver falls through to the quiet "Couldn't open settings" message.
+- Handwriting rendering on device (no screenshot renderer exists in this project without an
+  emulator, so sample pictures are left to the emulator worker): Print pixel identity;
+  every clock/calendar combination in all four looks with all four fonts; handwritten
+  Week/Month today pen circle fit in LTR/RTL and 200% text; handwritten Analog face/ticks/
+  hands accuracy and no clipping; Vietnamese Caveat/Reenie fallback to Patrick Hand and
+  Arabic fallback to Print; Options LETTERING labels preview and fit; only the chosen
+  font loads at startup and Options opens without a visible font-load stall.
 
 ## Optional ideas (not built in v1)
 
