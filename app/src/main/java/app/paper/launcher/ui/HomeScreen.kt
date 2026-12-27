@@ -42,12 +42,11 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
-import app.paper.launcher.core.CalendarStyle
-import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DateLabels
 import app.paper.launcher.core.HomeCompactLayout
 import app.paper.launcher.core.HomeGestures
 import app.paper.launcher.core.HomeMetrics
+import app.paper.launcher.core.HeaderFormatting
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
@@ -82,8 +81,8 @@ fun HomeScreen(
             bottomGapDp = HomeMetrics.BOTTOM_GAP_DP,
         )
         val visibleFavorites = vm.visibleFavorites
-        val defaultHeader = vm.clockStyle == ClockStyle.NONE &&
-            vm.calendarStyle == CalendarStyle.FULL
+        val defaultHeader = HeaderFormatting.usesDefaultHeader(vm.clockStyle, vm.calendarStyle)
+        val emptyFavoritesHint = vm.appsLoaded && vm.favorites.isEmpty()
         val headerWidthPx = with(density) {
             maxWidth.roundToPx() - startPad.roundToPx() - endPad.roundToPx()
         }.coerceAtLeast(1)
@@ -103,6 +102,7 @@ fun HomeScreen(
                 availableHeightDp = maxHeight.value,
                 bottomInsetDp = insets.bottom.value,
                 visibleFavorites = visibleFavorites.size,
+                emptyFavoritesHint = emptyFavoritesHint,
                 topPadDp = topPad.value,
             )
         }
@@ -259,9 +259,9 @@ fun HomeScreen(
                                 .padding(start = startPad, end = endPad, top = HomeCompactLayout.TOP_GAP_DP.dp),
                             verticalArrangement = Arrangement.Bottom,
                         ) {
-                            if (vm.appsLoaded && vm.favorites.isEmpty()) {
+                            if (emptyFavoritesHint) {
                                 BasicText(
-                                    text = "Long press empty space to add favorites",
+                                    text = HomeCompactLayout.EMPTY_FAVORITES_HINT,
                                     style = PaperType.secondary(look, 16f),
                                 )
                             }
@@ -355,7 +355,7 @@ private fun FavoritesContent(
     if (visible.isEmpty()) {
         if (vm.appsLoaded && vm.favorites.isEmpty()) {
             BasicText(
-                text = "Long press empty space to add favorites",
+                text = HomeCompactLayout.EMPTY_FAVORITES_HINT,
                 style = PaperType.secondary(look, 16f),
             )
         }

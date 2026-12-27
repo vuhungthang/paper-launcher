@@ -69,17 +69,24 @@ object TimeWords {
 }
 
 object HeaderFormatting {
+    private val digitalSamples: List<LocalTime> =
+        (0..23).map { hour -> LocalTime.of(hour, (hour * 7) % 60) }
+
     fun isEnglish(locale: Locale): Boolean = locale.language.equals("en", ignoreCase = true)
 
     fun effectiveClock(clock: ClockStyle, locale: Locale): ClockStyle =
         if (clock == ClockStyle.WORDS && !isEnglish(locale)) ClockStyle.DIGITAL else clock
 
-    /**
-     * Removes the unquoted AM/PM marker from a time pattern, as Digital shows plain
-     * numerals. Quoted literals are preserved.
-     */
-    fun withoutAmPm(pattern: String): String {
-        if (pattern.none { it == 'a' || it == 'A' }) return pattern
+    fun usesDefaultHeader(clock: ClockStyle, calendar: CalendarStyle): Boolean =
+        clock == ClockStyle.NONE && calendar == CalendarStyle.FULL
+
+    private fun isDayPeriodLetter(ch: Char): Boolean = ch == 'a' || ch == 'b' || ch == 'B'
+
+    private fun trimPatternSpaces(pattern: String): String = pattern
+        .replace(Regex("[ \\u00A0\\u202F]{2,}"), " ")
+        .trim { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }
+
+    private fun scanPattern(pattern: String, transform: (StringBuilder, Char, Boolean) -> Unit): String {
         val out = StringBuilder()
         var inQuote = false
         var index = 0
@@ -96,25 +103,60 @@ object HeaderFormatting {
                 index++
                 continue
             }
-            if (!inQuote && (ch == 'a' || ch == 'A')) {
-                index++
-                continue
-            }
-            out.append(ch)
+            transform(out, ch, inQuote)
             index++
         }
         return out.toString()
-            .replace(Regex("[ \\u00A0\\u202F]{2,}"), " ")
-            .trim { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }
     }
 
-    private fun timePattern(
+    /**
+     * Removes unquoted day-period letters (a, b, B) and their adjoining spaces, as the
+     * visible Digital clock shows plain numerals. Quoted literals are preserved.
+     */
+    fun withoutAmPm(pattern: String): String {
+        if (pattern.none { isDayPeriodLetter(it) }) return pattern
+        val stripped = scanPattern(pattern) { out, ch, inQuote ->
+            if (!inQuote && isDayPeriodLetter(ch)) return@scanPattern
+            out.append(ch)
+        }
+        return trimPatternSpaces(stripped)
+    }
+
+    private fun withAmPm(pattern: String): String {
+        var sawDayPeriod = false
+        val replaced = scanPattern(pattern) { out, ch, inQuote ->
+            if (!inQuote && isDayPeriodLetter(ch)) {
+                if (!sawDayPeriod) {
+                    out.append('a')
+                    sawDayPeriod = true
+                }
+                return@scanPattern
+            }
+            out.append(ch)
+        }
+        if (!sawDayPeriod) {
+            val base = trimPatternSpaces(replaced)
+            return if (base.isEmpty()) "a" else "$base a"
+        }
+        return trimPatternSpaces(replaced)
+    }
+
+    private fun visibleTimePattern(
         patterns: DatePatternProvider,
         locale: Locale,
         is24Hour: Boolean,
     ): String = withoutAmPm(
         patterns.bestPattern(locale, if (is24Hour) "Hm" else "hm"),
     )
+
+    private fun speechTimePattern(
+        patterns: DatePatternProvider,
+        locale: Locale,
+        is24Hour: Boolean,
+    ): String {
+        val raw = patterns.bestPattern(locale, if (is24Hour) "Hm" else "hm")
+        return if (is24Hour) withoutAmPm(raw) else withAmPm(raw)
+    }
 
     private fun shortDatePattern(patterns: DatePatternProvider, locale: Locale): String =
         patterns.bestPattern(locale, "EEEMMMd")
@@ -125,13 +167,21 @@ object HeaderFormatting {
         is24Hour: Boolean,
         patterns: DatePatternProvider,
     ): String {
-        val pattern = timePattern(patterns, locale, is24Hour)
-        return runCatching {
-            DateTimeFormatter.ofPattern(pattern, locale).format(time)
-        }.getOrElse {
-            time.format(DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm", locale))
-        }
+        val pattern = visibleTimePattern(patterns, locale, is24Hour)
+        return DateTimeFormatter.ofPattern(pattern, locale).format(time)
     }
+
+    private fun spokenDigitalTime(
+        time: LocalTime,
+        locale: Locale,
+        is24Hour: Boolean,
+        patterns: DatePatternProvider,
+    ): String {
+        val pattern = speechTimePattern(patterns, locale, is24Hour)
+        return DateTimeFormatter.ofPattern(pattern, locale).format(time)
+    }
+
+    fun digitalReserveSamples(): List<LocalTime> = digitalSamples
 
     fun shortDate(
         date: LocalDate,
@@ -156,6 +206,6 @@ object HeaderFormatting {
         ClockStyle.NONE -> null
         ClockStyle.WORDS -> TimeWords.words(time)
         ClockStyle.DIGITAL, ClockStyle.ANALOG ->
-            digitalTime(time, locale, is24Hour, patterns)
+            spokenDigitalTime(time, locale, is24Hour, patterns)
     }
 }

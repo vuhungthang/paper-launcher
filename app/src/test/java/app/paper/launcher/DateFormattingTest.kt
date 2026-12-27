@@ -70,6 +70,15 @@ class DateFormattingTest {
             86_400_000L,
             DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 27, 0, 0, 0, 0, utc)),
         )
+        // Sub-millisecond remainder rounds up rather than to 0 (never wake before midnight).
+        assertEquals(
+            1L,
+            DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 26, 23, 59, 59, 999_500_000, utc)),
+        )
+        assertEquals(
+            1L,
+            DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 26, 23, 59, 59, 999_999_999, utc)),
+        )
     }
 
     @Test

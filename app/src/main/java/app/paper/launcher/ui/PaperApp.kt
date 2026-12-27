@@ -59,13 +59,21 @@ fun PaperApp(vm: LauncherViewModel) {
     val insets = rememberInsets()
 
     val locale = LocalConfiguration.current.locales[0]
+    val defaultHeader = HeaderFormatting.usesDefaultHeader(vm.clockStyle, vm.calendarStyle)
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
     var hourFormatTick by remember { mutableIntStateOf(0) }
-    val is24Hour = remember(locale, hourFormatTick) {
-        android.text.format.DateFormat.is24HourFormat(context)
+    var timeRefreshTick by remember { mutableIntStateOf(0) }
+    val is24Hour = if (defaultHeader) {
+        false
+    } else {
+        remember(locale, hourFormatTick, vm.dateRefreshTick) {
+            android.text.format.DateFormat.is24HourFormat(context)
+        }
     }
     val currentDate = now.toLocalDate()
     val currentZone = now.zone
+    val homeNow = if (defaultHeader) remember(currentDate) { now } else now
+    val fullSizeModifier = remember { Modifier.fillMaxSize() }
     val labels = remember(currentDate, locale) { DateFormatting.format(now, locale) }
     val effectiveClock = remember(vm.clockStyle, locale) {
         HeaderFormatting.effectiveClock(vm.clockStyle, locale)
@@ -78,8 +86,9 @@ fun PaperApp(vm: LauncherViewModel) {
         homeVisible = homeVisible,
         clock = effectiveClock,
     )
-    // Minute tick only while home is visible with a clock; otherwise one-shot midnight
-    // wake while resumed. Nothing is scheduled in the background and no wake lock is held.
+    // Minute tick only while home is visible with a clock; otherwise a looping midnight
+    // wait while resumed. Both wait until after the boundary and re-arm in a loop; nothing
+    // is scheduled in the background and no wake lock is held.
     LaunchedEffect(
         minuteActive,
         vm.activityResumed,
@@ -87,21 +96,22 @@ fun PaperApp(vm: LauncherViewModel) {
         currentZone,
         locale,
         vm.clockStyle,
-        hourFormatTick,
+        timeRefreshTick,
     ) {
         if (!vm.activityResumed) return@LaunchedEffect
         if (minuteActive) {
             now = ZonedDateTime.now()
             while (true) {
                 val waitMs = TimeScheduling.millisUntilNextMinute(ZonedDateTime.now())
-                delay(waitMs)
+                delay(TimeScheduling.wakeDelayMs(waitMs))
                 now = ZonedDateTime.now()
             }
         } else {
-            val nowZoned = ZonedDateTime.now()
-            val waitMs = DateFormatting.millisUntilNextMidnight(nowZoned)
-            if (waitMs > 0L) delay(waitMs)
-            now = ZonedDateTime.now()
+            while (true) {
+                val waitMs = DateFormatting.millisUntilNextMidnight(ZonedDateTime.now())
+                delay(TimeScheduling.wakeDelayMs(waitMs))
+                now = ZonedDateTime.now()
+            }
         }
     }
     LaunchedEffect(vm.dateRefreshTick) {
@@ -114,6 +124,7 @@ fun PaperApp(vm: LauncherViewModel) {
                     runCatching { TimeZone.setDefault(null) }
                 }
                 hourFormatTick++
+                timeRefreshTick++
                 now = ZonedDateTime.now()
             }
         }
@@ -165,12 +176,12 @@ fun PaperApp(vm: LauncherViewModel) {
                         vm = vm,
                         look = look,
                         labels = labels,
-                        now = now,
+                        now = homeNow,
                         locale = locale,
                         is24Hour = is24Hour,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = fullSizeModifier,
                     )
-                    LauncherScreen.ALL_APPS -> AllAppsScreen(vm, look, labels, Modifier.fillMaxSize())
+                    LauncherScreen.ALL_APPS -> AllAppsScreen(vm, look, labels, fullSizeModifier)
                 }
             }
             EdgeAlphabetOverlay(vm, look, motionMs, Modifier.matchParentSize())

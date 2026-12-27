@@ -49,6 +49,7 @@ import app.paper.launcher.core.HeaderTapGuard
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
+import app.paper.launcher.core.StoredChoicePolicy
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.AppKey
@@ -94,6 +95,11 @@ private data class StartupInfo(
 private data class LoadedOutcome(
     val state: AppLoadState,
     val observation: RefreshObservation,
+)
+
+private data class PreferenceWrite(
+    val key: String,
+    val value: Any,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -174,7 +180,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var resumeCheckJob: Job? = null
     private var roleRefreshJob: Job? = null
     private var roleResultJob: Job? = null
-    private var chooseHintPersistJob: Job? = null
+    private val settingsQueue = ArrayDeque<PreferenceWrite>()
+    private var settingsWriteJob: Job? = null
+    private var styleChosen = false
+    private var clockChosen = false
+    private var calendarChosen = false
     private var settledCheckJob: Job? = null
     private var lastFullCheckElapsedRealtimeMs: Long? = null
     private var fullGrouping: AppListGrouping = AppListGrouping.EMPTY
@@ -284,9 +294,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val chooseHint = runCatching { prefs.getBoolean(KEY_CHOOSE_HOME_SETTINGS, false) }.getOrDefault(false)
             StartupInfo(storedStyle, storedClock, storedCalendar, serial, scale, roleHeld, chooseHint)
         }
-        if (style != startup.style) style = startup.style
-        if (clockStyle != startup.clock) clockStyle = startup.clock
-        if (calendarStyle != startup.calendar) calendarStyle = startup.calendar
+        if (!styleChosen) {
+            val resolved = StoredChoicePolicy.resolve(style, startup.style, styleChosen)
+            if (style != resolved) style = resolved
+        }
+        if (!clockChosen) {
+            val resolved = StoredChoicePolicy.resolve(clockStyle, startup.clock, clockChosen)
+            if (clockStyle != resolved) clockStyle = resolved
+        }
+        if (!calendarChosen) {
+            val resolved = StoredChoicePolicy.resolve(calendarStyle, startup.calendar, calendarChosen)
+            if (calendarStyle != resolved) calendarStyle = resolved
+        }
         if (mainUserSerial != startup.mainUserSerial) mainUserSerial = startup.mainUserSerial
         val motionReduced = Motion.effectiveDuration(startup.animatorScale) == 0
         if (reduceMotion != motionReduced) reduceMotion = motionReduced
@@ -743,26 +762,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun canOfferUninstall(entry: AppEntry): Boolean = entry.canOfferUninstall(isSystemStateKnown(entry))
 
     fun updateStyle(newStyle: StyleSetting) {
-        if (style == newStyle) return
-        style = newStyle
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { preferences().edit().putString(KEY_STYLE, newStyle.stored).commit() }
-        }
+        styleChosen = true
+        if (style != newStyle) style = newStyle
+        persistSetting(KEY_STYLE, newStyle.stored)
     }
 
     fun updateClockStyle(newStyle: ClockStyle) {
-        if (clockStyle == newStyle) return
-        clockStyle = newStyle
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { preferences().edit().putString(KEY_CLOCK, newStyle.stored).commit() }
-        }
+        clockChosen = true
+        if (clockStyle != newStyle) clockStyle = newStyle
+        persistSetting(KEY_CLOCK, newStyle.stored)
     }
 
     fun updateCalendarStyle(newStyle: CalendarStyle) {
-        if (calendarStyle == newStyle) return
-        calendarStyle = newStyle
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { preferences().edit().putString(KEY_CALENDAR, newStyle.stored).commit() }
+        calendarChosen = true
+        if (calendarStyle != newStyle) calendarStyle = newStyle
+        persistSetting(KEY_CALENDAR, newStyle.stored)
+    }
+
+    private fun persistSetting(key: String, value: Any) {
+        settingsQueue.addLast(PreferenceWrite(key, value))
+        if (settingsWriteJob?.isActive == true) return
+        settingsWriteJob = viewModelScope.launch {
+            while (settingsQueue.isNotEmpty()) {
+                val write = settingsQueue.removeFirst()
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val editor = preferences().edit()
+                        when (val stored = write.value) {
+                            is String -> editor.putString(write.key, stored)
+                            is Boolean -> editor.putBoolean(write.key, stored)
+                            else -> return@runCatching
+                        }
+                        editor.commit()
+                    }
+                }
+            }
         }
     }
 
@@ -1037,15 +1071,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun applyChooseHomeSettingsHint(value: Boolean, forcePersist: Boolean = false) {
         val changed = showChooseHomeSettings != value
         if (changed) showChooseHomeSettings = value
-        if (changed || forcePersist) {
-            val previous = chooseHintPersistJob
-            chooseHintPersistJob = viewModelScope.launch(Dispatchers.IO) {
-                runCatching { previous?.join() }
-                runCatching {
-                    preferences().edit().putBoolean(KEY_CHOOSE_HOME_SETTINGS, value).commit()
-                }
-            }
-        }
+        if (changed || forcePersist) persistSetting(KEY_CHOOSE_HOME_SETTINGS, value)
     }
 
     fun onRoleUnavailable() {

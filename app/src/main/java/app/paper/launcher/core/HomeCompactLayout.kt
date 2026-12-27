@@ -10,6 +10,7 @@ object HomeCompactLayout {
     const val ROW_HEIGHT_DP = 48f
     const val TOP_GAP_DP = 8f
     const val NORMAL_TOP_PADDING_DP = 12f
+    const val EMPTY_FAVORITES_HINT = "Long press empty space to add favorites"
 
     fun plan(
         availableHeightDp: Float,
@@ -46,10 +47,19 @@ object HomeCompactLayout {
         visibleCount: Int,
         compact: Boolean,
         bottomInsetDp: Float,
+        emptyHintHeightDp: Float = 0f,
     ): Float {
         val rows = visibleCount.coerceAtLeast(0)
-        if (rows == 0) return 0f
         val inset = bottomInsetDp.coerceAtLeast(0f)
+        if (rows == 0) {
+            if (emptyHintHeightDp <= 0f) return 0f
+            return if (compact) {
+                TOP_GAP_DP + emptyHintHeightDp + inset
+            } else {
+                NORMAL_TOP_PADDING_DP + emptyHintHeightDp +
+                    HomeMetrics.BOTTOM_GAP_DP + inset
+            }
+        }
         return if (compact) {
             TOP_GAP_DP + rows * ROW_HEIGHT_DP + inset
         } else {

@@ -3,6 +3,8 @@ package app.paper.launcher
 import app.paper.launcher.core.CalendarStyle
 import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.HomeCompactLayout
+import app.paper.launcher.core.StoredChoicePolicy
+import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.core.TimeWords
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
@@ -72,6 +74,58 @@ class HeaderSettingTest {
         assertEquals(CalendarStyle.WEEK, CalendarStyle.fromStored("week"))
         assertEquals(CalendarStyle.MONTH, CalendarStyle.fromStored(" month "))
     }
+
+    @Test
+    fun startupStoredChoiceNeverOverwritesAUserChoice() {
+        assertEquals(
+            StyleSetting.PAPER,
+            StoredChoicePolicy.resolve(
+                current = StyleSetting.MONO,
+                stored = StyleSetting.PAPER,
+                touched = false,
+            ),
+        )
+        assertEquals(
+            StyleSetting.MONO,
+            StoredChoicePolicy.resolve(
+                current = StyleSetting.MONO,
+                stored = StyleSetting.PAPER,
+                touched = true,
+            ),
+        )
+        assertEquals(
+            ClockStyle.DIGITAL,
+            StoredChoicePolicy.resolve(
+                current = ClockStyle.WORDS,
+                stored = ClockStyle.DIGITAL,
+                touched = false,
+            ),
+        )
+        assertEquals(
+            ClockStyle.WORDS,
+            StoredChoicePolicy.resolve(
+                current = ClockStyle.WORDS,
+                stored = ClockStyle.DIGITAL,
+                touched = true,
+            ),
+        )
+        assertEquals(
+            CalendarStyle.MONTH,
+            StoredChoicePolicy.resolve(
+                current = CalendarStyle.WEEK,
+                stored = CalendarStyle.MONTH,
+                touched = false,
+            ),
+        )
+        assertEquals(
+            CalendarStyle.WEEK,
+            StoredChoicePolicy.resolve(
+                current = CalendarStyle.WEEK,
+                stored = CalendarStyle.MONTH,
+                touched = true,
+            ),
+        )
+    }
 }
 
 class HomeCompactHeaderHeightTest {
@@ -101,6 +155,30 @@ class HomeCompactHeaderHeightTest {
                 visibleCount = 0,
                 compact = true,
                 bottomInsetDp = 24f,
+            ),
+            0.001f,
+        )
+    }
+
+    @Test
+    fun emptyHintHeightIsIncludedWhenThereAreNoFavorites() {
+        assertEquals(
+            8f + 20f + 24f,
+            HomeCompactLayout.requiredFavoritesHeightDp(
+                visibleCount = 0,
+                compact = true,
+                bottomInsetDp = 24f,
+                emptyHintHeightDp = 20f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            12f + 20f + 28f + 24f,
+            HomeCompactLayout.requiredFavoritesHeightDp(
+                visibleCount = 0,
+                compact = false,
+                bottomInsetDp = 24f,
+                emptyHintHeightDp = 20f,
             ),
             0.001f,
         )

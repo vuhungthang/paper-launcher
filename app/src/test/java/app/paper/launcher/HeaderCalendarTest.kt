@@ -67,6 +67,135 @@ class HeaderFormattingTest {
         assertEquals("hh:mm", HeaderFormatting.withoutAmPm("hh:mm"))
         assertEquals("h'h a'", HeaderFormatting.withoutAmPm("h'h a' a"))
         assertEquals("H.mm", HeaderFormatting.withoutAmPm("H.mm"))
+        assertEquals("h:mm", HeaderFormatting.withoutAmPm("h:mm b"))
+        assertEquals("h:mm", HeaderFormatting.withoutAmPm("B h:mm"))
+        assertEquals("h:mm", HeaderFormatting.withoutAmPm("h:mm B"))
+        assertEquals("h:mm", HeaderFormatting.withoutAmPm("h:mm\u202Fa"))
+        assertEquals("h:mm z", HeaderFormatting.withoutAmPm("h:mm a B z"))
+        assertEquals("h 'a'", HeaderFormatting.withoutAmPm("h 'a' B"))
+        // 'A' is not a day-period letter and stays untouched.
+        assertEquals("h:mm A", HeaderFormatting.withoutAmPm("h:mm A"))
+    }
+
+    @Test
+    fun digitalTimeStripsDayPeriodLettersWithoutHardcodedFallback() {
+        val patterns24 = RecordingPatterns(mapOf("Hm" to "HH.mm B"))
+        assertEquals(
+            "21.40",
+            HeaderFormatting.digitalTime(
+                time = LocalTime.of(21, 40),
+                locale = Locale.US,
+                is24Hour = true,
+                patterns = patterns24,
+            ),
+        )
+        val patterns12 = RecordingPatterns(mapOf("hm" to "h:mm b"))
+        assertEquals(
+            "9:40",
+            HeaderFormatting.digitalTime(
+                time = LocalTime.of(9, 40),
+                locale = Locale.US,
+                is24Hour = false,
+                patterns = patterns12,
+            ),
+        )
+    }
+
+    @Test
+    fun talkBackTimeIncludesAmPmInTwelveHourWhileVisibleClockDoesNot() {
+        val time = LocalTime.of(9, 40)
+        val am = RecordingPatterns(mapOf("hm" to "h:mm a"))
+        assertEquals(
+            "9:40",
+            HeaderFormatting.digitalTime(time, Locale.US, is24Hour = false, patterns = am),
+        )
+        assertEquals(
+            "9:40 AM",
+            HeaderFormatting.spokenTime(
+                time = time,
+                clock = ClockStyle.DIGITAL,
+                locale = Locale.US,
+                is24Hour = false,
+                patterns = am,
+            ),
+        )
+        assertEquals(
+            "9:40 AM",
+            HeaderFormatting.spokenTime(
+                time = time,
+                clock = ClockStyle.ANALOG,
+                locale = Locale.US,
+                is24Hour = false,
+                patterns = am,
+            ),
+        )
+        val dayPeriodB = RecordingPatterns(mapOf("hm" to "h:mm B"))
+        assertEquals(
+            "9:40",
+            HeaderFormatting.digitalTime(time, Locale.US, is24Hour = false, patterns = dayPeriodB),
+        )
+        assertEquals(
+            "9:40 AM",
+            HeaderFormatting.spokenTime(
+                time = time,
+                clock = ClockStyle.DIGITAL,
+                locale = Locale.US,
+                is24Hour = false,
+                patterns = dayPeriodB,
+            ),
+        )
+        val missingMarker = RecordingPatterns(mapOf("hm" to "h:mm"))
+        assertEquals(
+            "9:40 AM",
+            HeaderFormatting.spokenTime(
+                time = time,
+                clock = ClockStyle.DIGITAL,
+                locale = Locale.US,
+                is24Hour = false,
+                patterns = missingMarker,
+            ),
+        )
+        val hour24 = RecordingPatterns(mapOf("Hm" to "HH:mm"))
+        assertEquals(
+            "21:40",
+            HeaderFormatting.spokenTime(
+                time = LocalTime.of(21, 40),
+                clock = ClockStyle.DIGITAL,
+                locale = Locale.US,
+                is24Hour = true,
+                patterns = hour24,
+            ),
+        )
+    }
+
+    @Test
+    fun digitalReserveSamplesAreFixedAndCoverAllHours() {
+        val samples = HeaderFormatting.digitalReserveSamples()
+        assertEquals(24, samples.size)
+        assertEquals(LocalTime.of(0, 0), samples.first())
+        assertEquals(LocalTime.of(23, 41), samples.last())
+        assertEquals((0..23).toList(), samples.map { it.hour })
+        assertEquals(samples, HeaderFormatting.digitalReserveSamples())
+    }
+
+    @Test
+    fun defaultHeaderMatchesOnlyNoneAndFullDate() {
+        assertEquals(
+            true,
+            HeaderFormatting.usesDefaultHeader(ClockStyle.NONE, CalendarStyle.FULL),
+        )
+        assertEquals(
+            false,
+            HeaderFormatting.usesDefaultHeader(ClockStyle.NONE, CalendarStyle.SHORT),
+        )
+        assertEquals(
+            false,
+            HeaderFormatting.usesDefaultHeader(ClockStyle.DIGITAL, CalendarStyle.FULL),
+        )
+        assertEquals(
+            false,
+            HeaderFormatting.usesDefaultHeader(ClockStyle.NONE, CalendarStyle.MONTH),
+        )
     }
 
     @Test
@@ -359,11 +488,21 @@ class HeaderLayoutPolicyTest {
         assertEquals(500L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 500_000_000)))
         assertEquals(1L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 999_000_000)))
         assertEquals(1L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 999_500_000)))
+        assertEquals(1L, TimeScheduling.millisUntilNextMinute(at(12, 34, 59, 999_999_999)))
         val boundary = at(12, 35, 0)
         assertEquals(
             boundary,
             at(12, 34, 15).plusNanos(TimeScheduling.millisUntilNextMinute(at(12, 34, 15)) * 1_000_000L)
                 .let { it.withSecond(0).withNano(0) },
+        )
+        assertEquals(true, TimeScheduling.WAKE_MARGIN_MS > 0L)
+        assertEquals(
+            TimeScheduling.WAKE_MARGIN_MS + 1L,
+            TimeScheduling.wakeDelayMs(0L),
+        )
+        assertEquals(
+            500L + TimeScheduling.WAKE_MARGIN_MS,
+            TimeScheduling.wakeDelayMs(500L),
         )
     }
 }

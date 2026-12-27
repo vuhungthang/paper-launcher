@@ -63,6 +63,7 @@ internal data class HomeHeaderState(
     val weekRow: WeekRow,
     val monthGrid: MonthGrid,
     val wordsReservedHeightDp: Float,
+    val digitalReservedHeightDp: Float,
 )
 
 private fun digitalStyle(look: PaperLook, compact: Boolean): TextStyle =
@@ -124,6 +125,7 @@ internal fun rememberHomeHeaderState(
     availableHeightDp: Float,
     bottomInsetDp: Float,
     visibleFavorites: Int,
+    emptyFavoritesHint: Boolean,
     topPadDp: Float,
 ): HomeHeaderState {
     val textMeasurer = rememberTextMeasurer()
@@ -173,14 +175,17 @@ internal fun rememberHomeHeaderState(
         0f
     }
     val digitalHeightDp = if (needsDigital) {
-        remember(headerWidthPx, density, locale, look, compact, digitalText) {
-            measureTextHeightDp(
-                measurer = textMeasurer,
-                density = density,
-                text = digitalText,
-                style = digitalStyle(look, compact),
-                maxWidthPx = headerWidthPx,
-            )
+        remember(headerWidthPx, density, locale, look, compact, is24Hour) {
+            val style = digitalStyle(look, compact)
+            HeaderFormatting.digitalReserveSamples().maxOf { sample ->
+                measureTextHeightDp(
+                    measurer = textMeasurer,
+                    density = density,
+                    text = HeaderFormatting.digitalTime(sample, locale, is24Hour, patterns),
+                    style = style,
+                    maxWidthPx = headerWidthPx,
+                )
+            }
         }
     } else {
         0f
@@ -280,10 +285,24 @@ internal fun rememberHomeHeaderState(
             showMark = true,
         )
     }
+    val emptyHintHeightDp = if (emptyFavoritesHint) {
+        remember(headerWidthPx, density, look) {
+            measureTextHeightDp(
+                measurer = textMeasurer,
+                density = density,
+                text = HomeCompactLayout.EMPTY_FAVORITES_HINT,
+                style = PaperType.secondary(look, 16f),
+                maxWidthPx = headerWidthPx,
+            )
+        }
+    } else {
+        0f
+    }
     val favoritesHeightDp = HomeCompactLayout.requiredFavoritesHeightDp(
         visibleCount = visibleFavorites,
         compact = compact,
         bottomInsetDp = bottomInsetDp,
+        emptyHintHeightDp = if (visibleFavorites == 0) emptyHintHeightDp else 0f,
     )
     val choice = HeaderLayoutPolicy.selectHeader(
         candidates = candidates,
@@ -298,6 +317,7 @@ internal fun rememberHomeHeaderState(
         weekRow = weekRow,
         monthGrid = monthGrid,
         wordsReservedHeightDp = wordsHeightDp,
+        digitalReservedHeightDp = digitalHeightDp,
     )
 }
 
@@ -387,6 +407,7 @@ private fun HomeClock(
         ClockStyle.DIGITAL -> BasicText(
             text = state.digitalText,
             style = digitalStyle(look, compact),
+            modifier = Modifier.heightIn(min = state.digitalReservedHeightDp.dp),
         )
         ClockStyle.WORDS -> BasicText(
             text = TimeWords.words(time),

@@ -107,6 +107,8 @@ object HeaderLayoutPolicy {
 }
 
 object TimeScheduling {
+    const val WAKE_MARGIN_MS = 10L
+
     fun minuteTickActive(
         activityResumed: Boolean,
         homeVisible: Boolean,
@@ -128,4 +130,6 @@ object TimeScheduling {
         }
         return roundedUp.coerceAtLeast(1L)
     }
+
+    fun wakeDelayMs(waitMs: Long): Long = waitMs.coerceAtLeast(1L) + WAKE_MARGIN_MS
 }

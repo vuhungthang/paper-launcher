@@ -41,8 +41,20 @@ object DateFormatting {
 
     fun millisUntilNextMidnight(now: ZonedDateTime): Long {
         val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
-        return Duration.between(now, nextMidnight).toMillis().coerceAtLeast(0L)
+        val remaining = Duration.between(now, nextMidnight)
+        val millis = remaining.toMillis()
+        val roundedUp = if (remaining.nano > 0 && millis * 1_000_000L < remaining.toNanos()) {
+            millis + 1L
+        } else {
+            millis
+        }
+        return roundedUp.coerceAtLeast(1L)
     }
+}
+
+object StoredChoicePolicy {
+    fun <T> resolve(current: T, stored: T, touched: Boolean): T =
+        if (touched) current else stored
 }
 
 data class DateLabels(
