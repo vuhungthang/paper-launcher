@@ -6,6 +6,7 @@ import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +48,10 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -171,6 +170,7 @@ fun Modifier.paperSurface(look: PaperLook, offset: Offset = Offset.Zero): Modifi
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun DateHeader(
     look: PaperLook,
@@ -180,23 +180,34 @@ fun DateHeader(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onClickLabel: String = "Open all apps",
-    actions: List<CustomAccessibilityAction> = emptyList(),
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String = AccessibilityLabels.HEADER_OPTIONS_ACTION,
 ) {
     val dateSize = if (compact) 29.0f else 35.1f
     val interaction = remember { MutableInteractionSource() }
     val baseModifier = if (onClick != null) {
-        modifier
-            .clickable(
+        val clickModifier = if (onLongClick != null) {
+            modifier.combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = onClickLabel,
+                onLongClickLabel = onLongClickLabel,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+        } else {
+            modifier.clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClickLabel = onClickLabel,
                 role = Role.Button,
                 onClick = onClick,
             )
-            .semantics {
-                contentDescription = AccessibilityLabels.date(labels.weekday, labels.monthDay)
-                if (actions.isNotEmpty()) customActions = actions
-            }
+        }
+        clickModifier.semantics {
+            contentDescription = AccessibilityLabels.date(labels.weekday, labels.monthDay)
+        }
     } else {
         modifier
     }

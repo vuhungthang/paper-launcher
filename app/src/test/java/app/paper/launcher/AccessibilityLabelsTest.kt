@@ -15,4 +15,9 @@ class AccessibilityLabelsTest {
     fun dateLabelAnnouncesWeekdayAndMonthDay() {
         assertEquals("Friday, December 27", AccessibilityLabels.date("Friday", "December 27"))
     }
+
+    @Test
+    fun homeHeaderOptionsActionHasClearLabel() {
+        assertEquals("Options", AccessibilityLabels.HEADER_OPTIONS_ACTION)
+    }
 }

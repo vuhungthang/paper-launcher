@@ -9,6 +9,14 @@ data class HomeFavoritesPadding(
 object HomeGestures {
     const val OVERFLOW_TOP_GAP_DP = 8f
 
+    enum class HeaderAction {
+        OPEN_ALL_APPS,
+        OPEN_OPTIONS,
+    }
+
+    fun headerAction(longPress: Boolean): HeaderAction =
+        if (longPress) HeaderAction.OPEN_OPTIONS else HeaderAction.OPEN_ALL_APPS
+
     fun favoritesScrollEnabled(maxScrollPx: Int): Boolean =
         maxScrollPx in 1 until Int.MAX_VALUE
 

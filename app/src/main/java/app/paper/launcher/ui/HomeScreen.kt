@@ -32,9 +32,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +67,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val insets = rememberInsets()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
@@ -82,6 +85,14 @@ fun HomeScreen(
         )
         val visibleFavorites = vm.visibleFavorites
         val defaultHeader = HeaderFormatting.usesDefaultHeader(vm.clockStyle, vm.calendarStyle)
+        val dispatchHeaderAction: (Boolean) -> Unit = remember(vm) {
+            { longPress ->
+                when (HomeGestures.headerAction(longPress)) {
+                    HomeGestures.HeaderAction.OPEN_ALL_APPS -> vm.openAllAppsFromHeaderTap()
+                    HomeGestures.HeaderAction.OPEN_OPTIONS -> vm.openOptions()
+                }
+            }
+        }
         val emptyFavoritesHint = vm.appsLoaded && vm.favorites.isEmpty()
         val headerWidthPx = with(density) {
             maxWidth.roundToPx() - startPad.roundToPx() - endPad.roundToPx()
@@ -123,7 +134,7 @@ fun HomeScreen(
                         },
                     )
                 }
-                .pointerInput(vm, edgeZonePx, swipeThresholdPx) {
+                .pointerInput(vm, haptics, dispatchHeaderAction, edgeZonePx, swipeThresholdPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (HomeGestures.isInEdgeZone(down.position.x, size.width, edgeZonePx)) {
@@ -142,14 +153,16 @@ fun HomeScreen(
                                     if (remaining <= 0L) {
                                         longPressEligible = false
                                         longPressFired = true
-                                        vm.openOptions()
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        dispatchHeaderAction(true)
                                         continue
                                     }
                                     val awaited = withTimeoutOrNull(remaining) { awaitPointerEvent() }
                                     if (awaited == null) {
                                         longPressEligible = false
                                         longPressFired = true
-                                        vm.openOptions()
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        dispatchHeaderAction(true)
                                         continue
                                     }
                                     awaited
@@ -196,13 +209,8 @@ fun HomeScreen(
                         labels = labels,
                         compact = compactHeight,
                         showMark = true,
-                        onClick = { vm.openAllAppsFromHeaderTap() },
-                        actions = listOf(
-                            CustomAccessibilityAction("Home options") {
-                                vm.openOptions()
-                                true
-                            }
-                        ),
+                        onClick = { dispatchHeaderAction(false) },
+                        onLongClick = { dispatchHeaderAction(true) },
                         modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                     )
                 } else {
@@ -215,13 +223,8 @@ fun HomeScreen(
                         is24Hour = is24Hour,
                         compact = compactHeight,
                         showMark = true,
-                        onClick = { vm.openAllAppsFromHeaderTap() },
-                        actions = listOf(
-                            CustomAccessibilityAction("Home options") {
-                                vm.openOptions()
-                                true
-                            }
-                        ),
+                        onClick = { dispatchHeaderAction(false) },
+                        onLongClick = { dispatchHeaderAction(true) },
                         modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                     )
                 }

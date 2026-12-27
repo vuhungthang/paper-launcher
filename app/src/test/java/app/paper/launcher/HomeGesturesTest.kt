@@ -8,6 +8,15 @@ import org.junit.Test
 
 class HomeGesturesTest {
     @Test
+    fun homeHeaderTapOpensAllAppsAndLongPressOpensOptions() {
+        assertEquals(HomeGestures.HeaderAction.OPEN_ALL_APPS, HomeGestures.headerAction(longPress = false))
+        assertEquals(HomeGestures.HeaderAction.OPEN_OPTIONS, HomeGestures.headerAction(longPress = true))
+        // The right-edge alphabet zone stays first: a touch there is not a header press.
+        assertTrue(HomeGestures.isInEdgeZone(960f, width = 1000, edgeZonePx = 100f))
+        assertFalse(HomeGestures.isInEdgeZone(899f, width = 1000, edgeZonePx = 100f))
+    }
+
+    @Test
     fun favoritesScrollOnlyEnabledWhenContentOverflowIsKnown() {
         assertFalse(HomeGestures.favoritesScrollEnabled(0))
         assertFalse(HomeGestures.favoritesScrollEnabled(Int.MAX_VALUE))
