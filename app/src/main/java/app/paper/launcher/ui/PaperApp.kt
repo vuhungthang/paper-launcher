@@ -31,7 +31,6 @@ import app.paper.launcher.core.Motion
 import java.time.ZonedDateTime
 import java.util.TimeZone
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 @Composable
 fun PaperApp(vm: LauncherViewModel) {
@@ -55,12 +54,15 @@ fun PaperApp(vm: LauncherViewModel) {
 
     val locale = LocalConfiguration.current.locales[0]
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            now = ZonedDateTime.now()
-            val waitMs = 60_000L - (System.currentTimeMillis() % 60_000L) + 40L
-            delay(waitMs)
-        }
+    // One-shot wake at the next local midnight; system time/date/tick broadcasts and
+    // resume refresh handle everything else. No constantly polling timer.
+    val currentDate = now.toLocalDate()
+    val currentZone = now.zone
+    LaunchedEffect(currentDate, currentZone) {
+        val nowZoned = ZonedDateTime.now()
+        val waitMs = DateFormatting.millisUntilNextMidnight(nowZoned) + 50L
+        if (waitMs > 0L) delay(waitMs)
+        now = ZonedDateTime.now()
     }
     LaunchedEffect(vm.dateRefreshTick) {
         now = ZonedDateTime.now()

@@ -6,6 +6,7 @@ import app.paper.launcher.core.Motion
 import app.paper.launcher.core.StyleSetting
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -30,6 +31,45 @@ class DateFormattingTest {
         assertEquals("December 26", utc.monthDay)
         assertEquals("Sunday", vietnam.weekday)
         assertEquals("December 27", vietnam.monthDay)
+    }
+
+    @Test
+    fun dateChangesAtMidnightBoundary() {
+        val before = DateFormatting.format(
+            Instant.parse("2026-12-26T23:59:59.999Z"),
+            ZoneId.of("UTC"),
+            Locale.US,
+        )
+        val after = DateFormatting.format(
+            Instant.parse("2026-12-27T00:00:00.000Z"),
+            ZoneId.of("UTC"),
+            Locale.US,
+        )
+        assertEquals("Saturday", before.weekday)
+        assertEquals("December 26", before.monthDay)
+        assertEquals("Sunday", after.weekday)
+        assertEquals("December 27", after.monthDay)
+    }
+
+    @Test
+    fun millisUntilNextMidnightIsExactAndOneShot() {
+        val utc = ZoneId.of("UTC")
+        assertEquals(
+            60_000L,
+            DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 26, 23, 59, 0, 0, utc)),
+        )
+        assertEquals(
+            500L,
+            DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 26, 23, 59, 59, 500_000_000, utc)),
+        )
+        assertEquals(
+            43_200_000L,
+            DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 26, 12, 0, 0, 0, utc)),
+        )
+        assertEquals(
+            86_400_000L,
+            DateFormatting.millisUntilNextMidnight(ZonedDateTime.of(2026, 12, 27, 0, 0, 0, 0, utc)),
+        )
     }
 
     @Test

@@ -12,15 +12,44 @@ data class ToggleResult(
 )
 
 object FavoriteListOps {
-    const val MAX = 6
+    const val MAX_VISIBLE = 6
+    const val MAX_STORED = 12
 
     fun contains(favorites: List<Favorite>, key: AppKey): Boolean = favorites.any { it.key == key }
 
-    fun canAdd(favorites: List<Favorite>): Boolean = favorites.size < MAX
+    fun visibleCount(favorites: List<Favorite>, visibleKeys: Set<AppKey>): Int =
+        favorites.count { it.key in visibleKeys }
 
-    fun add(favorites: List<Favorite>, app: AppEntry): List<Favorite> {
-        if (favorites.size >= MAX || contains(favorites, app.key)) return favorites
-        return favorites + app.toFavorite()
+    fun canAdd(favorites: List<Favorite>, visibleKeys: Set<AppKey>): Boolean =
+        visibleCount(favorites, visibleKeys) < MAX_VISIBLE
+
+    fun add(
+        favorites: List<Favorite>,
+        app: AppEntry,
+        visibleKeys: Set<AppKey>,
+    ): List<Favorite> {
+        if (contains(favorites, app.key) || !canAdd(favorites, visibleKeys)) return favorites
+        val protectedKeys = HashSet<AppKey>(visibleKeys)
+        protectedKeys.add(app.key)
+        val working = (favorites + app.toFavorite()).toMutableList()
+        pruneHidden(working, protectedKeys)
+        return working
+    }
+
+    /**
+     * Bounds the stored list by dropping the oldest hidden entries only; visible entries
+     * (and any protected/new entry) are never dropped.
+     */
+    private fun pruneHidden(favorites: MutableList<Favorite>, protectedKeys: Set<AppKey>) {
+        var index = 0
+        while (favorites.size > MAX_STORED && index < favorites.size) {
+            val item = favorites[index]
+            if (item.key in protectedKeys) {
+                index++
+            } else {
+                favorites.removeAt(index)
+            }
+        }
     }
 
     fun remove(favorites: List<Favorite>, key: AppKey): List<Favorite> =
@@ -46,13 +75,25 @@ object FavoriteListOps {
         return working
     }
 
-    fun toggle(favorites: List<Favorite>, app: AppEntry): ToggleResult {
+    fun toggle(
+        favorites: List<Favorite>,
+        app: AppEntry,
+        visibleKeys: Set<AppKey>,
+    ): ToggleResult {
         if (contains(favorites, app.key)) {
             return ToggleResult(remove(favorites, app.key), added = false, full = false)
         }
-        if (!canAdd(favorites)) {
+        if (!canAdd(favorites, visibleKeys)) {
             return ToggleResult(favorites, added = false, full = true)
         }
-        return ToggleResult(add(favorites, app), added = true, full = false)
+        return ToggleResult(add(favorites, app, visibleKeys), added = true, full = false)
+    }
+
+    fun removeForPackageUser(
+        favorites: List<Favorite>,
+        packageName: String,
+        userSerial: Long,
+    ): List<Favorite> = favorites.filterNot {
+        it.packageName == packageName && it.userSerial == userSerial
     }
 }

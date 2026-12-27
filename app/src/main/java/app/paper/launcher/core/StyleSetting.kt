@@ -1,5 +1,12 @@
 package app.paper.launcher.core
 
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 enum class StyleSetting(val stored: String) {
     MONO("mono"),
     PAPER("paper");
@@ -13,15 +20,20 @@ enum class StyleSetting(val stored: String) {
 }
 
 object DateFormatting {
-    fun format(instant: java.time.Instant, zone: java.time.ZoneId, locale: java.util.Locale): DateLabels {
+    fun format(instant: Instant, zone: ZoneId, locale: Locale): DateLabels {
         val zoned = instant.atZone(zone)
         return format(zoned, locale)
     }
 
-    fun format(zoned: java.time.ZonedDateTime, locale: java.util.Locale): DateLabels {
-        val weekday = java.time.format.DateTimeFormatter.ofPattern("EEEE", locale).format(zoned)
-        val monthDay = java.time.format.DateTimeFormatter.ofPattern("MMMM d", locale).format(zoned)
+    fun format(zoned: ZonedDateTime, locale: Locale): DateLabels {
+        val weekday = DateTimeFormatter.ofPattern("EEEE", locale).format(zoned)
+        val monthDay = DateTimeFormatter.ofPattern("MMMM d", locale).format(zoned)
         return DateLabels(weekday = weekday, monthDay = monthDay)
+    }
+
+    fun millisUntilNextMidnight(now: ZonedDateTime): Long {
+        val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+        return Duration.between(now, nextMidnight).toMillis().coerceAtLeast(0L)
     }
 }
 

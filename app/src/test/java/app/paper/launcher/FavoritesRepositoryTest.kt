@@ -4,16 +4,17 @@ import app.paper.launcher.core.DecodeResult
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.FavoritesCodec
 import app.paper.launcher.core.FavoritesData
+import app.paper.launcher.core.FavoritesLoadOutcome
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.FavoritesStorage
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 
 class FavoritesRepositoryTest {
     private class FakeStorage(
@@ -23,6 +24,7 @@ class FavoritesRepositoryTest {
         var writes = 0
         var throwOnRead = false
         var throwOnWrite = false
+        var writesBeforeFailure = 0
 
         override fun readPrimary(): String? {
             if (throwOnRead) throw IOException("read failure")
@@ -35,7 +37,13 @@ class FavoritesRepositoryTest {
         }
 
         override fun write(text: String) {
-            if (throwOnWrite) throw IOException("disk full")
+            if (throwOnWrite) {
+                if (writesBeforeFailure > 0) {
+                    writesBeforeFailure--
+                } else {
+                    throw IOException("disk full")
+                }
+            }
             writes++
             primary = text
             backup = text
@@ -116,39 +124,86 @@ class FavoritesRepositoryTest {
     }
 
     @Test
-    fun load_withThrowingStorage_doesNotThrow() {
+    fun load_withThrowingStorage_doesNotThrowAndLaterLoadStillWorks() {
         val storage = FakeStorage().apply { throwOnRead = true }
-        val loaded = FavoritesRepository(storage).load()
-        assertFalse(loaded.initialized)
-        assertTrue(loaded.favorites.isEmpty())
+        val repo = FavoritesRepository(storage)
+        val failed = repo.load()
+        assertFalse(failed.initialized)
+        assertTrue(failed.favorites.isEmpty())
+
+        storage.throwOnRead = false
+        repo.save(data)
+        assertEquals(data, repo.load())
     }
 
     @Test
-    fun save_withThrowingStorage_doesNotThrow() {
+    fun loadOutcome_distinguishesReadFailureFromDamagedDataSoEditsCanRetry() {
+        val storage = FakeStorage(primary = FavoritesCodec.encode(data))
+        storage.throwOnRead = true
+        val repo = FavoritesRepository(storage)
+        assertEquals(FavoritesLoadOutcome.ReadFailed, repo.loadOutcome())
+        // load() stays safe for callers that only need fallback data.
+        val fallback = repo.load()
+        assertFalse(fallback.initialized)
+        assertTrue(fallback.favorites.isEmpty())
+
+        storage.throwOnRead = false
+        val retried = repo.loadOutcome()
+        assertTrue(retried is FavoritesLoadOutcome.Loaded)
+        assertEquals(data, (retried as FavoritesLoadOutcome.Loaded).data)
+    }
+
+    @Test
+    fun save_exceptionDoesNotStopLaterSaves() {
         val storage = FakeStorage().apply { throwOnWrite = true }
-        FavoritesRepository(storage).save(data)
+        val repo = FavoritesRepository(storage)
+        repo.save(data)
         assertNull(storage.primary)
+
+        storage.throwOnWrite = false
+        val later = FavoritesData(true, listOf(Favorite("pkg.later", "Main", "Later", 0L)))
+        repo.save(later)
+        assertEquals(later, repo.load())
     }
 
     @Test
-    fun save_clampsToSixFavorites() {
+    fun save_clampsToStoredBoundAndKeepsHiddenEntries() {
         val storage = FakeStorage()
-        val many = FavoritesData(true, (1..8).map { Favorite("p$it", "Main", "App $it", 0L) })
+        val many = FavoritesData(true, (1..(FavoriteListOps.MAX_STORED + 4)).map { Favorite("p$it", "Main", "App $it", 0L) })
         FavoritesRepository(storage).save(many)
         val decoded = FavoritesCodec.decode(storage.primary) as DecodeResult.Valid
-        assertEquals(6, decoded.data.favorites.size)
+        assertEquals(FavoriteListOps.MAX_STORED, decoded.data.favorites.size)
+
+        val eight = FavoritesData(true, (1..8).map { Favorite("h$it", "Main", "App $it", 0L) })
+        FavoritesRepository(storage).save(eight)
+        assertEquals(eight, FavoritesRepository(storage).load())
     }
 
     @Test
-    fun editsPersistAcrossRepositoryInstancesAndStayWithinSix() {
+    fun save_dropsNegativeUserIds() {
+        val storage = FakeStorage()
+        val mixed = FavoritesData(
+            true,
+            listOf(
+                Favorite("pkg.good", "Main", "Good", 0L),
+                Favorite("pkg.neg", "Main", "Neg", -1L),
+            ),
+        )
+        FavoritesRepository(storage).save(mixed)
+        val loaded = FavoritesRepository(storage).load()
+        assertEquals(listOf("pkg.good"), loaded.favorites.map { it.packageName })
+    }
+
+    @Test
+    fun editsPersistAcrossRepositoryInstancesAndStayWithinSixVisible() {
         val storage = FakeStorage()
         val first = FavoritesRepository(storage)
         var list = emptyList<Favorite>()
+        val visibleKeys = HashSet<app.paper.launcher.model.AppKey>()
         for (index in 1..6) {
-            list = FavoriteListOps.add(
-                list,
-                AppEntry("pkg.$index", "Activity$index", "App $index", 0L),
-            )
+            val entry = AppEntry("pkg.$index", "Activity$index", "App $index", 0L)
+            list = FavoriteListOps.add(list, entry, visibleKeys)
+            visibleKeys.add(entry.key)
         }
         assertEquals(6, list.size)
         list = FavoriteListOps.replace(list, 2, AppEntry("pkg.new", "Main", "New", 0L))
@@ -160,7 +215,7 @@ class FavoritesRepositoryTest {
         val reloaded = FavoritesRepository(storage).load()
         assertEquals(list, reloaded.favorites)
         assertTrue(reloaded.initialized)
-        assertTrue(reloaded.favorites.size <= FavoriteListOps.MAX)
+        assertTrue(reloaded.favorites.size <= FavoriteListOps.MAX_STORED)
         assertEquals(list.map { it.key }.toSet().size, reloaded.favorites.size)
     }
 }

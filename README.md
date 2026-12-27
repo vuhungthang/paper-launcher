@@ -22,7 +22,7 @@ export ANDROID_HOME="<path to Android SDK>"
 export JAVA_HOME="<path to JDK 21>"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-./gradlew --no-daemon --max-workers=4 assembleDebug test lint
+./gradlew --no-daemon --max-workers=3 assembleDebug test lint
 ```
 
 The Gradle wrapper (Gradle 8.11.1) was copied from a local `hex-viet/android` project
@@ -40,6 +40,9 @@ wrapper was checked with `sha256sum` and by running the builds:
 Known-working dependency versions pinned in `app/build.gradle.kts`: AGP 8.10.1,
 Kotlin 2.1.20 with the Compose plugin, Compose BOM 2025.05.01, activity-compose 1.10.1,
 lifecycle-viewmodel-ktx 2.8.7, JUnit 4.13.2.
+
+`.gitignore` excludes `.commandcode/`, `.kotlin/`, build output, `.gradle/`,
+`local.properties`, keystores and secrets; none of those are committed.
 
 ## Install
 
@@ -64,7 +67,7 @@ Paper is a normal home app; the system launcher is never disabled.
   launcher.
 - From Android Settings: **Settings → Apps → Default apps → Home app** → pick the old
   launcher. If you can't reach Settings from the home screen, open the notification shade,
-  tap the Settings gear, or open the recent apps screen and open Settings from there.
+  tap the Settings gear, or open the recent apps screen and open Settings there.
 - From a computer with adb (removes Paper's home role without uninstalling the app):
 
   ```bash
@@ -94,9 +97,10 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
 - Lighter weights in dark looks: date 450 light / 400 dark; app names 500 Paper-light and
   Mono-white, 450 Paper-dark, 400 Mono-black; tracking −0.01 em on light looks and
   +0.002 em on dark / B/W-black looks.
-- Home favorites: text-only Inter 20.6 dp, 50.3 dp minimum row height, up to six, bottom
-  anchored in the thumb zone (561.6 dp list top on the 412 × 915.6 dp reference screen
-  with six favorites).
+- Home favorites: text-only Inter 20.6 dp, 50.3 dp minimum row height, visible up to six,
+  bottom anchored in the thumb zone. On the 412 × 915.6 dp reference screen with a 24 dp
+  bottom inset, six rows start at `915.6 − 24 − 28 − 6×50.3 = 561.8 dp` (`HomeMetrics`,
+  covered by `HomeMetricsTest`); the edge-to-edge root counts the bottom inset exactly once.
 - All-apps: compact date, quiet inline search, list rows 54.9 dp minimum / Inter 21.4 dp,
   list starts ~289.8 dp from the top on the reference screen; alphabet strip 44.2 dp wide,
   top 90 dp, height 735.6 dp on the reference screen, letters 11.4 dp (fixed-size controls,
@@ -115,6 +119,11 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
   accent is 6.79:1. Unselected alphabet letters and faded neighbour rows keep the design's
   lower opacities as non-body scrubber chrome; the selected letter is full opacity (or
   accent).
+- App labels and saved labels are cleaned with `LabelSanitizer`: line breaks, tabs, control
+  characters, bidi/format controls (e.g. U+202E, U+2066–2069), zero-width characters and
+  lone surrogates are removed or turned into single spaces, whitespace is collapsed, and a
+  blank result falls back to the package name. Emoji, CJK and accented letters are
+  preserved.
 
 ## Requirements 1–12: how they are met
 
@@ -126,11 +135,13 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    `BackHandler` is always enabled: Back closes the topmost overlay/picker/options/all-apps
    or search step and on plain home consumes and does nothing.
 2. **Home screen.** Weekday + month/day come from `java.time` with the current `Locale`,
-   updated at every minute boundary, on `TIME_TICK`, `TIME_CHANGED`, `TIMEZONE_CHANGED`
-   (clears the cached default zone), `DATE_CHANGED`, `LOCALE_CHANGED`, and on resume
-   (so background/midnight rolls update without restarting the app). Mark is a Compose
-   vector path from the design SVG. Favorites are text only, no icons/dividers. No unread
-   dot.
+   updated by system broadcasts (`TIME_TICK`, `TIME_CHANGED`, `TIMEZONE_CHANGED` — which
+   clears the cached default zone — `DATE_CHANGED`, `LOCALE_CHANGED`), on resume, and by a
+   single one-shot scheduled wake at the next local midnight (`DateFormatting.
+   millisUntilNextMidnight`); there is no polling loop. Both the home and all-apps screens
+   read the same labels state, so the date rolls over on both after midnight. Mark is a
+   Compose vector path from the design SVG. Favorites are text only, no icons/dividers. No
+   unread dot.
 3. **Favorites.** First run seeds up to six defaults from installed launcher activities in
    the main profile. Resolution is layered: Android role/default intents and launcher
    categories are resolved on the device first (`LauncherApps.resolveActivity` /
@@ -139,36 +150,55 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    category + play-from-search, note create intent), then static package and localized
    label hints as a fallback (`DefaultFavorites`). Zero defaults is valid when nothing
    matches; never shows uninstalled apps, never the launcher itself, never work-profile
-   apps. Add/remove/replace/reorder via long-press empty space, or add/remove via any app's
-   long-press menu. Max six, no duplicates. Identity is package + activity + user serial.
-   Persistence: versioned Base64 line file written atomically (`tmp` + fsync + atomic
-   move) to both `files/paper/favorites.v1` and `favorites.v1.bak`. The reader is tolerant:
-   wrong-type/empty/truncated-header files are invalid and fall back to the backup then to
+   apps. Identity is package + activity + user serial. **Visible limit is six**; the saved
+   list holds at most **twelve** entries (six visible plus remembered hidden entries).
+   Hidden entries (missing from a query, unavailable, updating, suspended, paused profile,
+   or overflow beyond six) do not count toward the six visible, do not leave a gap, do not
+   block adding another favorite, and stay in their stored position so they return to
+   their place when the app returns. When adding would exceed the stored bound, the oldest
+   hidden entries are pruned — never a visible one. **A saved favorite is never deleted
+   because it is missing from a query**, at any time, including cold start. Deletion
+   happens only when the user edits it out (remove/replace/toggle off) or on a definite
+   full-removal signal for that package and that user: `ACTION_PACKAGE_FULLY_REMOVED`, or
+   `ACTION_PACKAGE_REMOVED` with `EXTRA_DATA_REMOVED=true` and `EXTRA_REPLACING=false`,
+   matched to the package and to the user id carried in the platform int extra
+   `EXTRA_USER_HANDLE` (`"android.intent.extra.user_handle"`). An app removed while the
+   launcher was not running may stay saved but hidden (allowed). Persistence: versioned
+   Base64 line file written atomically (`tmp` + fsync + atomic move) to both
+   `files/paper/favorites.v1` and `favorites.v1.bak`. The reader is tolerant: wrong-type /
+   empty / truncated-header files are invalid and fall back to the backup then to
    empty/uninitialized (home still opens and defaults can re-seed); malformed or unknown
    entry lines and wrong field types inside a valid file are skipped while readable valid
-   entries survive; duplicates are dropped; more than six is capped; files without an
-   initialized flag but with readable favorites are preserved as initialized. A full backup
-   fallback also happens when a damaged primary lost all readable favorites.
-4. **Edge alphabet.** A 52 dp right-edge touch zone starts a scrub; the first touch opens
-   all apps and fades the alphabet in (160 ms). Sliding selects letters by vertical
-   position with one light `CLOCK_TICK` haptic per letter change (no VIBRATE permission).
-   The all-apps list is one continuous sorted grouped list; selecting a letter scrolls to
-   that section (previous letter's last row faded above, following letters below); a letter
-   with no apps goes to the nearest following section (or the last earlier section if there
-   is none after), never a blank screen; the zero-app case shows "No apps found". Releasing
-   leaves the all-apps list open and fades the alphabet out. Sorting/grouping uses
-   `displayLabel` (blank label → package name): case folded, diacritics stripped, combining
-   and precomposed forms equal, Vietnamese Đ/đ → d (plus Ø→o, Ł→l, ß→ss, Æ→ae, Œ→oe);
-   accented Latin sorts under its base letter; digits, symbols, emoji and non-Latin names
-   go to a `#` group placed first and also added to the strip as `#` when present; duplicate
-   labels and two entries of the same package are never dropped and sort deterministically
-   by package/activity/user.
+   entries survive; duplicates are dropped; the list is capped at twelve; negative user
+   ids are rejected and skipped; labels are sanitized on encode and decode so they cannot
+   corrupt the file; files without an initialized flag but with readable favorites count
+   as initialized.
+4. **Edge alphabet.** A right-edge strip touch area (52 dp wide × the strip's vertical
+   bounds, inset by cutout/navigation end insets) starts a scrub; the first touch opens all
+   apps and fades the alphabet in (160 ms). Sliding selects letters by vertical position
+   through `EdgeScrubController`: one light `CLOCK_TICK` haptic per letter change (no
+   VIBRATE permission), down/move/up handled in the real pointer loop, and a cancelled
+   pointer (system Back gesture, rotation, dialog) ends the scrub with no letter change or
+   haptic, leaving the next scrub working. The all-apps list is one continuous sorted
+   grouped list; selecting a letter scrolls to that section (previous letter's last row
+   faded above, following letters below); a letter with no apps goes to the nearest
+   following section (or the last earlier section if there is none after), never a blank
+   screen; the zero-app case shows "No apps found". Releasing leaves the all-apps list open
+   and fades the alphabet out. Sorting/grouping uses `displayLabel` (cleaned label, blank →
+   package name): case folded, diacritics stripped, combining and precomposed forms equal,
+   Vietnamese Đ/đ → d (plus Ø→o, Ł→l, ß→ss, Æ→ae, Œ→oe); accented Latin sorts under its
+   base letter; digits, symbols, emoji and non-Latin names go to a `#` group placed first
+   and also added to the strip as `#` when present; duplicate labels and two entries of
+   the same package are never dropped and sort deterministically by package/activity/user.
+   The strip does not overlap favourite or date hit areas: home content ends 60 dp before
+   the right end inset (8 dp clear of the 52 dp touch strip) and all-apps content ends
+   64 dp before it, so long favourite names never lose taps to the strip.
 5. **Gesture navigation.** See the dedicated section below for the exact working area.
-   Vertical scrubs from the right edge do not trigger Back; a 200 dp × 52 dp exclusion
-   rectangle guards the bottom of the strip against horizontal jitter; the 52 dp touch zone
-   also accepts starts just inside the system back inset; Back on home is consumed; if the
-   system cancels a scrub the alphabet hides and the list stays open. Works with 3-button
-   navigation (no edge Back gesture there; the strip works full height).
+   Vertical scrubs from the right edge do not trigger Back; a 52 dp × 200 dp exclusion
+   rectangle is aligned with the bottom of the strip's touch area; the strip also accepts
+   starts just inside the system back inset; Back on home is consumed; a cancelled scrub
+   leaves the all-apps list open. Works with 3-button navigation (no edge Back gesture
+   there; the full strip works).
 6. **All apps and search.** Swipe up on the home background opens all apps (the date block
    is also an accessible "Open all apps" button). Search is an inline field below the
    compact date; matching ignores case, accents, combining forms and extra whitespace
@@ -179,29 +209,36 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
    `LauncherApps.Callback` (including suspend/unsuspend), package add/remove/replace/change
    broadcasts, profile/suspend/external-storage/locale broadcasts and `onResume` refresh the
    list off the main thread, in foreground and background. Callbacks/receivers/observers are
-   registered once in the retained ViewModel and unregistered in `onCleared`, so rotation
-   does not leak or double-register them.
+   registered once in the retained ViewModel and unregistered in `onCleared`; there are no
+   extra threads, so recreation does not leak or double-register them.
 7. **Long press.** Every favorite row and all-apps row uses `combinedClickable` plus a
    labelled custom "Options for …" action and opens the same quiet bottom panel: **App
    info** (`LauncherApps.startAppDetailsActivity` with the component and user of the app,
-   so work apps open the work copy), **Uninstall** (hidden with a caption for system apps;
-   for personal and work apps it starts `Intent.ACTION_DELETE` with `package:` URI and
-   `Intent.EXTRA_USER` set to the app's profile so the system dialog removes the right
-   profile's copy; if the profile is gone it shows a quiet message instead of touching a
-   personal copy), and **Add to favorites** / **Remove from favorites** (disabled with
-   "(full)" and a quiet message at six).
+   so work apps open the work copy), **Uninstall** (only offered once the app list confirms
+   whether the app is a system app; hidden with a caption for system apps; for personal and
+   work apps it starts `Intent.ACTION_DELETE` with `package:` URI and `Intent.EXTRA_USER`
+   set to the app's profile so the system dialog removes the right profile's copy; if the
+   profile is gone it shows a quiet message instead of touching a personal copy), and
+   **Add to favorites** / **Remove from favorites** (disabled with "(full)" and a quiet
+   message when six favorites are visible).
 8. **Styles.** Mono and Paper, default Mono. Both follow `isSystemInDarkTheme()` (four
    looks) and update when the system light/dark setting changes. Long-press empty space on
    home (not the date, mark, favorites or edge strip) opens one panel containing only: the
    Mono/Paper switch (one selectable control group; applies immediately and is persisted
    with `commit()` off the main thread), the favorite editor (up/down reorder, Replace,
-   Remove, Add with searchable app picker, unavailable favorites labelled and removable),
-   and **Change default home app** (`Settings.ACTION_HOME_SETTINGS` with a fallback to
+   Remove, Add with searchable app picker; hidden/overflow entries are labelled "Not shown"
+   and can be removed; Add is offered only when fewer than six favorites are visible), and
+   **Change default home app** (`Settings.ACTION_HOME_SETTINGS` with a fallback to
    `Settings.ACTION_SETTINGS`). No other settings exist.
 9. **Look.** Follows `design/README.md` and the PNGs (see Look and layout above).
-   Newsreader and Inter are bundled as variable TTFs with their OFL texts in
+   Newsreader and Inter are bundled as variable TTFs with explicit `FontVariation`
+   weight/optical-size settings for every declared weight and their OFL texts in
    `assets/licenses/`. Edge to edge with readable system bar icons in all four looks; real
    insets avoid the camera hole and gesture bar; nothing is faked or drawn over them.
+   `res/xml/data_extraction_rules.xml` excludes all nine backup domains (`root`, `file`,
+   `database`, `sharedpref`, `external`, `device_root`, `device_file`, `device_database`,
+   `device_sharedpref`) in both `<cloud-backup>` and `<device-transfer>`, matching exact
+   paths per domain.
 10. **Motion.** All transitions use `tween(160 ms, FastOutSlowInEasing)` with no spring or
     overshoot (home ↔ all-apps crossfade; alphabet fade). The system "Remove animations"
     setting is read from `Settings.Global.ANIMATOR_DURATION_SCALE` and observed with a
@@ -210,18 +247,25 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
 11. **Robustness.** App launch, app info, uninstall start and settings start are all
     wrapped; failures show a quiet in-app message (live region for TalkBack) and refresh
     the list. No package, file or settings query runs on the main thread (favorites/style
-    load and save, app list load, presence checks, installer-session check, default hint
-    resolution, animation-scale reads all run on `Dispatchers.IO`; favorites writes are
-    serialized with a `Mutex`). Home composes immediately and shows saved favorites as soon
-    as the small file read completes while the app list loads separately; a 350-entry
-    catalogue test exercises sorting/grouping and the list is a `LazyColumn`. Rotation keeps
-    state in the ViewModel and cancels in-flight scrubs (`alphabetVisible` is cleared on
-    resume), overlays stay usable and closable. At 200% font scaling text sizes scale, rows
-    grow and wrap long names instead of truncating, home favorites/all-apps/menus/panels/
-    pickers all scroll, the alphabet strip caps its own size to the available height, and
-    compact heights reduce top spacing.
+    load and save, app list load, suspension checks, default hint resolution,
+    animation-scale reads all run on `Dispatchers.IO`). Favorites writes go through one
+    ordered save queue: each save runs on IO, exceptions are caught per save, and later
+    saves still run; the initial read is enqueued before any save (edits and full-removal
+    signals arriving before the read completes are queued as mutations and applied on top
+    of the loaded list, so an early edit neither gets lost nor drops the saved list).
+    Read exceptions are distinguished from damaged data (`FavoritesLoadOutcome`) and
+    retried before falling back, so a transient read failure does not get overwritten.
+    App-list reloads catch errors and later reloads still work. Home composes immediately
+    and shows saved favourites (up to six) as soon as the small file read completes while
+    the app list loads separately; a 350-entry catalogue test exercises sorting/grouping and
+    the list is a `LazyColumn`. Rotation keeps state in the ViewModel and cancels in-flight
+    scrubs (`alphabetVisible` is cleared on resume), overlays stay usable and closable,
+    and the old Compose view's gesture exclusion rects are cleared on dispose. At 200% font
+    scaling text sizes scale, rows grow and wrap long names instead of truncating, home
+    favorites/all-apps/menus/panels/pickers all scroll, the alphabet strip caps its own size
+    to the available height, and compact heights reduce top spacing.
 12. **Accessibility.** Minimum 48 dp touch targets throughout (favorite rows 50.3 dp,
-    all-apps rows 54.9 dp, alphabet touch zone 52 dp wide, search/clear/panel/picker/menu
+    all-apps rows 54.9 dp, alphabet touch area 52 dp wide, search/clear/panel/picker/menu
     actions ≥48 dp). TalkBack can open every app and favorite (rows are buttons with
     "Open …" / "Options for …" labels and a custom "Options for …" action), reach all apps
     without the edge gesture (date button opens all apps; "Open all apps" custom action on
@@ -233,63 +277,70 @@ PNGs in `design/` (Quiet light/dark, all-apps light/dark, and the B/W white/blac
 
 ## Edge alphabet and gesture navigation: exact working area
 
-- **Touch area:** the rightmost 52 dp of the screen, full height (shifted left by any
-  display-cutout / navigation-bar end inset in landscape). The visible strip is 44.2 dp
-  wide inside that zone.
-- **System gesture exclusion rectangle:** requested as the rightmost 52 dp × the bottom
-  200 dp of the alphabet strip. Android caps vertical gesture exclusion to 200 dp per edge
-  (and keeps the bottom portion when a taller rectangle is clamped; AOSP
-  `DisplayContent.addToGlobalAndConsumeLimit`). On the 412 × 915.6 dp reference screen that
-  is x = 360–412 dp, y = 625.6–825.6 dp — roughly the last seven letters (S–Z on a
-  26-letter strip, or R–Z when `#` is shown). This rectangle is the exact area where a
-  horizontal edge swipe is guaranteed to go to Paper, not Back.
-- **Vertical scrubs:** a vertical slide anywhere in the 52 dp strip does not trigger Back.
+- **Touch area:** the rightmost 52 dp of the screen for the strip's vertical bounds — on
+  the 412 × 915.6 dp reference screen, x = 360–412 dp, y = 90–825.6 dp, shifted left by any
+  display-cutout / navigation-bar end inset in landscape. The visible strip is 44.2 dp wide
+  right-aligned inside that touch area.
+- **System gesture exclusion rectangle:** the bottom 200 dp of that same touch area, with
+  identical left/right/bottom edges (on the reference screen x = 360–412 dp,
+  y = 625.6–825.6 dp — roughly the last seven letters, S–Z on a 26-letter strip or R–Z
+  with `#`). Both rectangles are produced by `EdgeStripGeometry` from the same inputs and
+  covered by `EdgeStripGeometryTest`. Android caps vertical gesture exclusion to 200 dp per
+  edge and keeps the bottom portion when a taller rectangle is clamped (AOSP
+  `DisplayContent.addToGlobalAndConsumeLimit`); requesting that exact region keeps the
+  behaviour deterministic. Because exclusion is confined to this bottom 200 dp, the rest
+  of the right edge is not excluded.
+- **Vertical scrubs:** a vertical slide anywhere in the strip does not trigger Back.
   Android's edge-back handler cancels its own gesture as soon as vertical movement wins
-  over horizontal movement before its slop is crossed, so it never pilfers the touch; our
-  handler consumes the stream and scrubs. Slight horizontal jitter is only protected inside
-  the excluded 200 dp rectangle; a start outside it that moves mostly horizontally is taken
-  by the system Back gesture.
+  over horizontal movement before its slop is crossed (AOSP `EdgeBackGestureHandler`), so
+  it never pilfers the touch; our handler consumes the stream and scrubs. A scrub cancelled
+  because a horizontal Back gesture did win is delivered by Compose as a synthetic
+  all-pointers-up event: the loop breaks before updating the letter or emitting a haptic,
+  `finally` ends the scrub, and the next down starts fresh. Slight horizontal jitter is
+  only protected inside the excluded 200 dp rectangle.
 - **Where Back still works:** the left edge everywhere; the right edge above the excluded
-  rectangle (roughly A–R) for horizontal swipes (on home Back is a no-op; in all-apps it
-  returns home); and the system Back button in 3-button navigation. Inside the excluded
-  200 dp rectangle on the right edge, a horizontal swipe is delivered to Paper and used for
-  the scrub (so Back is suppressed there). If the system cancels a scrub (e.g. back
-  gesture wins), the gesture's `finally` hides the alphabet and leaves the all-apps list
-  open.
-- **3-button navigation:** there is no edge Back gesture; the full-height 52 dp strip works
-  normally, and Back button presses go through the same `BackHandler` (closes overlays,
-  returns from all-apps/search, does nothing on plain home).
+  bottom 200 dp (roughly A–R) for horizontal swipes (on home Back is a no-op; in all-apps
+  it returns home); and the system Back button in 3-button navigation. Inside the excluded
+  bottom 200 dp on the right edge, a horizontal swipe is delivered to Paper and used for
+  the scrub, so Back is suppressed there.
+- **3-button navigation:** there is no edge Back gesture; the full-height strip (52 dp ×
+  strip bounds) works normally, and Back button presses go through the same `BackHandler`
+  (closes overlays, returns from all-apps/search, does nothing on plain home).
 
-## Permissions, package visibility and the uninstall fact-check
+## Permissions, package visibility and platform facts checked
 
 The merged manifest requests exactly one permission:
 
-- `android.permission.REQUEST_DELETE_PACKAGES` — protection level **normal** (API 26+).
-  It is declared because Uninstall is a listed v1 feature and launches the system
-  uninstaller for another package. The system uninstaller rejects callers targeting API 28+
-  without it.
-
-Fact-check of the previous note that "uninstall needs no permission": the official
-reference for `REQUEST_DELETE_PACKAGES` is protection level normal and states that apps
-targeting API 28 (P) or higher **must hold it** to use `Intent.ACTION_UNINSTALL_PACKAGE` or
-`PackageInstaller.uninstall(VersionedPackage, IntentSender)`; `ACTION_UNINSTALL_PACKAGE`
-documents the same requirement. The `Intent.ACTION_DELETE` reference does not explicitly
-list the permission, but declaring this normal permission is required in practice for
-targetSdk 36 and is kept. Sources:
-<https://developer.android.com/reference/android/Manifest.permission#REQUEST_DELETE_PACKAGES>,
-<https://developer.android.com/reference/android/content/Intent#ACTION_UNINSTALL_PACKAGE>,
-<https://developer.android.com/reference/android/content/Intent#ACTION_DELETE>.
+- `android.permission.REQUEST_DELETE_PACKAGES` — protection level **normal** (API 26+),
+  declared because Uninstall launches the system uninstaller for another package and the
+  system uninstaller rejects callers targeting API 28+ without it.
 
 No `QUERY_ALL_PACKAGES`, notification access, storage, camera, contacts, accessibility
 service or INTERNET permission is declared. `<queries>` declares `MAIN`/`LAUNCHER` (so
 launcher apps are visible to the package query) and `ACTION_DELETE` with `package:` scheme
-(so the system uninstaller resolves). AndroidX Core injects its signature-level
-`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` into library manifests; Paper removes both the
-`<permission>` and `<uses-permission>` nodes with manifest-merger `tools:node="remove"`
-since Paper does not use `ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED)`.
-The merged manifest also contains `androidx.profileinstaller`'s standard receiver
-(protected by `android.permission.DUMP`, exported) and startup provider from Compose's
-transitive dependencies; they request no additional permission.
+(so the system uninstaller resolves). AndroidX Core's signature-level
+`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` is removed from the merged manifest with
+`tools:node="remove"` (Paper does not use `ContextCompat.registerReceiver(...,
+RECEIVER_NOT_EXPORTED)`), so `aapt2 dump permissions` shows only
+`REQUEST_DELETE_PACKAGES`. `androidx.profileinstaller`'s standard DUMP-protected receiver
+and startup provider remain from Compose's transitive dependencies; they request no
+permission.
+
+Facts verified against AOSP/docs and reflected in the code:
+
+- Package broadcasts carry the user id as the int extra `EXTRA_USER_HANDLE`
+  (`"android.intent.extra.user_handle"`), not `EXTRA_USER`. Full-removal matching uses that
+  int extra (`LauncherViewModel.handleFullRemoval`); `Intent.EXTRA_USER` is used only on
+  the `ACTION_DELETE` intent where Launcher/PackageInstaller expects a `UserHandle`.
+- `LauncherApps.getAllPackageInstallerSessions()` is filtered by package visibility and is
+  not used to detect Play Store updates; missing-from-query never deletes a favorite, so
+  updates cannot lose one.
+- `LauncherApps.Callback.onPackagesUnavailable` / `onPackageRemoved` are not used as
+  update/uninstall signals for favorites; only the definite full-removal broadcasts above
+  delete a saved entry.
+- `data_extraction_rules` exclusions match exact paths per domain, so all nine domains are
+  listed in both sections.
+- `REQUEST_DELETE_PACKAGES` is required (normal) for uninstalling packages on target 28+.
 
 ## Fonts and licenses
 
@@ -304,43 +355,43 @@ downloaded, bundled and their OFL texts included in the APK (`assets/licenses/`)
 | `assets/licenses/OFL-Inter.txt` | <https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt> | `5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57` |
 | `assets/licenses/OFL-Newsreader.txt` | <https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/OFL.txt> | `fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8` |
 
-Both families are SIL Open Font License 1.1. Weights 400/450/500/600/700 are selected via
-the variable weight axis; optical sizing is set to 27 for Inter and 44 for Newsreader to
-approximate the browser's automatic optical sizing at the design's 27–28 px and 46 px sizes.
+Both families are SIL Open Font License 1.1. The variable files contain `wght` and `opsz`
+axes; `PaperFonts` passes explicit `FontVariation.weight(...)` and
+`FontVariation.Setting("opsz", ...)` settings for every declared Inter weight
+(400/450/500/600/700) and Newsreader weight/style (normal 400/450/500, italic 400/450), so
+the bundled weights really render differently. `BundledFontTest` parses the TTF `fvar`
+tables, checks the OFL texts, and checks those explicit settings exist.
 
 ## Robustness and data safety
 
 - **Favorites file format** (`FavoritesCodec`, versioned `paper-favorites-v1`): header line,
   `initialized=0|1`, one `favorite=<urlsafe-base64 package>|<base64 activity>|<base64
-  label>|<userSerial>|<0|1 system>` line each. Empty/null files, wrong headers and
-  JSON/random content are invalid (home opens with backup or empty/uninitialized data).
-  Inside a valid file, unknown lines, malformed favorite lines and malformed initialized
-  values are skipped without throwing; readable valid favorites survive; duplicate keys are
-  dropped and the list is capped at six. A file with readable favorites but a missing
-  initialized flag counts as initialized so defaults never overwrite it.
+  label>|<userSerial>|<0|1 system>` line each. Base64 keeps labels with any characters from
+  breaking the line format; labels and identifiers are sanitized on encode and decode.
+  Empty/null files, wrong headers and JSON/random content are invalid (home opens with
+  backup or empty/uninitialized data). Inside a valid file, unknown lines, malformed
+  favorite lines, negative user ids and malformed initialized values are skipped without
+  throwing; readable valid favorites survive; duplicate keys are dropped; the stored list
+  is capped at twelve. A file with usable favorites but a missing initialized flag counts
+  as initialized so defaults never overwrite it.
+- **Six visible, twelve stored**: `FavoritesReconciler` shows at most six favorites in
+  stored order and puts missing, unavailable, updating, suspended and overflow entries in
+  `hidden` — never in `removed` unless a confirmed removal key was supplied.
+  `FavoriteListOps.add` enforces visible < 6 and bounds the stored list at twelve, pruning
+  only hidden entries and never visible ones. Removing a visible favorite lets the next
+  hidden/overflow favorite return to its stored place; an app returning from missing
+  reappears at its stored place (subject to the six-visible cap).
+- **Deletion rules**: user edit out (remove/replace/toggle off) or the definite
+  full-removal broadcast matched on package + user serial. Nothing in reload or cold start
+  deletes a favorite because it is missing from a query. An entry for an app removed while
+  the launcher was not running stays saved and hidden.
 - **Atomic + dual copy**: writes go to a temp file, `fd.sync()`, then atomic move
   (`Files.move(..., ATOMIC_MOVE)` with fallback) to the primary and again to the backup.
   Reads try primary then backup; recovery from backup (or a cleaned partial primary) heals
   both copies. Storage errors are caught. A valid clean empty primary is preferred over an
-  old backup so removed favorites are not resurrected.
-- **Uninstall vs update vs disable/suspend/paused profile**: identity is package + activity
-  + user serial. If a favorite is not launchable, presence is checked per profile:
-  `UserManager.isUserRunning`, `isUserUnlocked` and (for non-main users)
-  `isQuietModeEnabled` must pass; query errors, paused/locked profiles and unknown results
-  are treated as unavailable (hidden, retained) — never as removal. `installed` but not
-  launchable (disabled, updating, suspended) is hidden and retained; `FLAG_SUSPENDED` hides
-  favorites while suspended and `onPackagesSuspended/Unsuspended` refresh them. Updates are
-  detected by `ACTION_PACKAGE_REMOVED(EXTRA_REPLACING=true)` and by
-  `LauncherApps.getAllPackageInstallerSessions()` (any installer session for that
-  package+user), so the replacing window never deletes a favorite; `ADDED/REPLACED`
-  restores it. A favorite is deleted only when the profile is available and the package is
-  really not installed: immediately when a full-removal broadcast named it
-  (`ACTION_PACKAGE_FULLY_REMOVED`, or `PACKAGE_REMOVED` with `EXTRA_DATA_REMOVED=true` and
-  `EXTRA_REPLACING=false`), otherwise after `MissingFavoritesPolicy` observes it missing
-  across a 1.5 s grace period on a second successful reconcile (covers uninstalls that
-  happened while the launcher was not running). Disabled apps return via
-  `onPackageChanged`; suspended apps via `onPackagesUnsuspended`; paused profiles via
-  profile broadcasts and resume.
+  old backup so removed favorites are not resurrected. Read failures are reported as
+  `FavoritesLoadOutcome.ReadFailed` and retried three times before a safe empty fallback;
+  save exceptions are contained per queued save.
 - **Launch failure**: `LauncherApps.startMainActivity` failures (gone, disabled, paused
   profile, `ActivityNotFoundException`, `SecurityException`, etc.) are caught; a quiet
   message ("Couldn't open <name>") appears for ~2.6 s and the list refreshes; nothing
@@ -352,72 +403,93 @@ approximate the browser's automatic optical sizing at the design's 27–28 px an
 ```
 app/src/main/java/app/paper/launcher/
   MainActivity.kt                 edge-to-edge activity, home-intent reset, ViewModel wiring
-  model/AppEntry.kt               AppKey, AppEntry, Favorite (plain data, no Android types)
+  model/AppEntry.kt               AppKey, AppEntry, Favorite (plain data; sanitized displayLabel)
   core/                           pure Kotlin, JVM unit-tested:
     TextNormalizer.kt               lowercase + Unicode decomposition + special Latin map
+    LabelSanitizer.kt               strips controls/bidi/newlines, collapses spaces, fallback
     AppAlphabet.kt                  base letter, sort, sections, `#` handling, strip letters,
                                     target-section selection, LetterStripGeometry
     AppSearch.kt                    case/accent/whitespace-insensitive label filter
     DefaultFavorites.kt             first-run defaults: resolved hints + static fallback
-    FavoriteListOps.kt              add/remove/replace/move/toggle, max six, dedupe
-    FavoritesCodec.kt               tolerant versioned Base64 line codec
-    FavoritesRepository.kt          primary/backup fallback + healing + safe save
-    FavoritesReconciler.kt          visible / hidden (installed/updating) / removed
-    MissingFavoritesPolicy.kt       grace + full-removal confirmation policy
-    StyleSetting.kt                 Mono/Paper + DateFormatting + Motion
+    FavoriteListOps.kt              visible cap 6, stored bound 12, add/remove/replace/move/
+                                    toggle, full-removal package+user removal
+    FavoritesCodec.kt               tolerant versioned Base64 line codec (cap 12, sanitizes)
+    FavoritesRepository.kt          primary/backup fallback + healing + loadOutcome
+    FavoritesReconciler.kt          visible / hidden in place / confirmed full removal
+    HomeMetrics.kt                  home reference metrics (561.6–561.8 dp as computed)
+    EdgeStripGeometry.kt            aligned touch area + bottom-200dp exclusion rectangle
+    EdgeScrubController.kt          down/move/end letter changes (haptic once per change)
+    StyleSetting.kt                 Mono/Paper + DateFormatting + one-shot midnight delay + Motion
     Contrast.kt                     WCAG contrast helpers
   platform/
     LauncherAppsRepository.kt       LauncherApps profiles/apps, role/intent/category hints,
-                                    installer sessions, presence checks, launch/app info
+                                    suspension checks, launch/app info, user id→serial
     FileFavoriteStorage.kt          atomic dual-file storage
   ui/
-    LauncherViewModel.kt            state, IO coroutines, callbacks/broadcasts, actions
-    PaperTheme.kt                   four looks, variable font families, text styles
-    PaperApp.kt                     edge-to-edge, system bars, date ticker, back, overlays
+    LauncherViewModel.kt            state, IO coroutines, ordered save queue, pending edits,
+                                    full-removal matching, callbacks/broadcasts, actions
+    PaperTheme.kt                   four looks, variable font families with explicit variations
+    PaperApp.kt                     edge-to-edge, system bars, date broadcasts/one-shot midnight,
+                                    back handling, overlays
     Components.kt                   insets, mark, grain, date header, actions, search, message
     HomeScreen.kt                   home layout, swipe up / long-press empty space
     AllAppsScreen.kt                compact date, search, grouped LazyColumn, scroll-to-letter
-    AlphabetOverlay.kt              edge zone, 200 dp exclusion, haptics, fading strip
-    Overlays.kt                     context menu, home options panel, favorite picker
+    AlphabetOverlay.kt              strip touch area, exclusion rect, haptics, fading strip
+    Overlays.kt                     context menu, home options panel, favourite picker
 ```
 
-`app/src/test/java/app/paper/launcher/` contains 84 JUnit tests per variant (see below).
+`app/src/test/java/app/paper/launcher/` contains 101 JUnit tests per variant (see below).
 `design/` and `SPEC.md` are unchanged from the base commit.
 
 ## Tests
 
-`./gradlew test` runs the same unit tests for debug and release variants (84 tests per
+`./gradlew test` runs the same unit tests for debug and release variants (101 tests per
 variant, JUnit 4):
 
 - `AppAlphabetTest` (11): normalization incl. combining Éclair and Vietnamese, sorting,
   section grouping/order, exam set (Apple, Éclair precomposed/combining, Đào, Đèn, Äpfel,
   3M, #tag, emoji, Греция, 日本語, blank-label package fallback, two Notes), `#` group,
-  stable order across input order, strip letters, nearest-section fallback, 350-app
-  catalogue, letter-strip geometry and clamping.
-- `AppIdentityTest` (4): same label different packages, same package two launcher entries,
-  same package/activity in two users, favorite key identity (package + class + user).
-- `AppSearchTest` (9): case-insensitive, accents incl. combining form, `eclair`/`ÉCLAIR`/
-  combining, `dao` → Đào, digits, emoji, blank-label package fallback, duplicate Notes,
-  empty query, whitespace, no match.
-- `DefaultFavoritesTest` (10): Pixel-like defaults, resolved role/intent/category hints
-  win over static names, hints beat static matches, never uninstalled, zero matches valid,
+  stable order, strip letters, nearest-section fallback, 350-app catalogue, geometry.
+- `AppIdentityTest` (5): same label different packages, same package two launcher entries,
+  same package/activity in two users, key identity, uninstall offered only when system
+  state is known and the app is not a system app.
+- `AppSearchTest` (9): case/accent/combining/Vietnamese, digits, emoji, blank-label package
+  fallback, duplicate Notes, empty query, whitespace, no match.
+- `BundledFontTest` (3): TTF `fvar` axes for Inter/Newsreader/italic, explicit
+  `FontVariation` settings for every declared weight, bundled OFL texts.
+- `DateFormattingTest` (6): weekday/month formatting, timezone crossing midnight, date
+  boundary at midnight, exact one-shot next-midnight delay, locale, leap day.
+- `DefaultFavoritesTest` (10): Pixel-like defaults, resolved role/intent/category hints win
+  over static names, hints beat static matches, never uninstalled, zero matches valid,
   missing categories, localized equivalents, ignores work profile/own package, no
   duplicates, never over six.
-- `FavoritesCodecTest` (12): round-trip incl. Unicode/work/system/empty label, empty list,
-  missing/blank/wrong-type/truncated-header invalid, truncated files keep earlier readable
-  entries, unknown entries skipped, malformed lines skipped, wrong initialized type,
-  CRLF, dedupe/cap six, initialized flag.
-- `FavoritesRepositoryTest` (12): missing storage, save/load, wrong-type primary fallback
-  + heal, truncated primary fallback, partial primary keeps readable favorites, clean
-  empty primary not overwritten by old backup, both damaged, missing primary, throwing
-  read/write, clamp six, edit sequence persists across repository instances.
-- `FavoritesReconcilerTest` (8) + `FavoriteListOpsTest` (4) +
-  `MissingFavoritesPolicyTest` (5): available refresh, uninstalled removal, temporarily
-  unavailable hidden, updating hidden/restored, updating wins over not-installed, suspended
-  hidden and restored, work serial matching; list add/remove/replace/reorder/toggle/max;
-  missing-policy grace + second observation, full-removal broadcast immediate, reappearance
-  resets timer, multiple keys, reset.
-- `DateFormattingTest` (4), `StyleSettingTest` (1), `MotionTest` (1), `ContrastTest` (3).
+- `EdgeScrubControllerTest` (2): down/move/up changes only on letter change, cancel ends
+  without change and the next scrub works fresh.
+- `EdgeStripGeometryTest` (2): touch area and exclusion rect share left/right/bottom,
+  exclusion stays inside touch and is clamped to touch height, end inset shifts both.
+- `FavoriteListOpsTest` (7): six-visible cap, hidden favorite does not block adding,
+  toggle/full semantics, stored bound 12 prunes only hidden never visible, remove/move,
+  replace/dedupe, package+user removal.
+- `FavoritesCodecTest` (15): round-trip, empty list, missing/blank/wrong-type/truncated
+  header invalid, truncated files keep earlier readable entries, unknown/malformed lines
+  skipped, negative user ids rejected, dirty labels cleaned without corrupting lines,
+  wrong initialized type, CRLF, dedupe/cap at 12, over-six kept up to stored bound,
+  initialized flag.
+- `FavoritesReconcilerTest` (7): refreshed visible order, missing hidden in place and
+  returns, unavailable/updating/suspended hidden not lost, at most six visible with
+  overflow hidden then returning, confirmed full removal removes only that favorite, work
+  serial matching, empty.
+- `FavoritesRepositoryTest` (14): missing storage, save/load, wrong-type primary fallback +
+  heal, truncated primary fallback, partial primary keeps readable favorites, clean empty
+  primary not overwritten, both damaged, missing primary, throwing read then later load
+  works, read-failure outcome retry, save exception then later save works, clamp at 12 and
+  keep hidden entries, drops negative user ids, edit sequence persists across instances.
+- `HomeMetricsTest` (1): 412×915.6 dp with 24 dp bottom inset and six rows starts at
+  ~561.6 dp (561.8) with the inset counted once.
+- `LabelSanitizerTest` (4): line breaks/controls/bidi/whitespace, emoji/CJK/accents
+  preserved, blank/control-only label falls back to package name, sanitized labels drive
+  alphabet/search.
+- `ContrastTest` (3), `MotionTest` (1), `StyleSettingTest` (1).
 
 ## Not verified without a device
 
@@ -425,19 +497,20 @@ Per the assignment, no emulator/device was started, stopped or connected during 
 The following are covered by code review, unit tests and lint only and should be checked on
 the Pixel 7 in the later device step:
 
-- Real rendering of the four looks against the design PNGs (font optical sizing,
-  variable-weight appearance, letter placement, spacing and Paper grain visibility).
-- Gesture navigation behaviour and the exact behaviour of the 200 dp exclusion rectangle
-  (AOSP exempts home-activity windows from the 200 dp clamp, while we request only the
-  deterministic 200 dp region), vertical scrub feel, and the 3-button layout.
+- Real rendering of the four looks against the design PNGs (variable-weight appearance,
+  optical sizing, letter placement, spacing and Paper grain visibility).
+- Gesture navigation behaviour and the exact behaviour of the bottom 200 dp exclusion
+  rectangle (AOSP exempts home-activity windows from the clamp, while we request only the
+  200 dp region), vertical scrub feel, cancel-from-system-Back feel, and 3-button layout.
 - Actual haptic tick feel (`CLOCK_TICK`), TalkBack traversal/focus/actions, 200% font
   scaling, rotation, small-screen and landscape/multi-window layouts, cutout insets.
 - Live package install/remove/update/disable/suspend broadcasts, paused work profile,
-  work-profile launch and app info, and the `ACTION_DELETE` + `EXTRA_USER` system dialog on
-  the real/emulated work profile.
-- Real process death/reboot/app-update persistence of favorites and style, the 1.5 s
-  removal confirmation timing, and date rollover at midnight/time-zone/locale change.
-- Whether every OEM exposes `FLAG_SUSPENDED` and role/intent/category defaults exactly like
+  full-removal `EXTRA_USER_HANDLE` matching on device, work-profile launch/app info, and
+  the `ACTION_DELETE` + `EXTRA_USER` system dialog on an emulated work profile.
+- Real process death/reboot/app-update persistence, queued-save ordering across a real
+  force-stop, and date rollover at midnight/time-zone/locale change in foreground and
+  background.
+- Whether every OEM exposes `FLAG_SUSPENDED` and role/intent/category defaults like
   AOSP/Pixel.
 
 ## Optional ideas (not built in v1)

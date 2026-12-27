@@ -127,7 +127,7 @@ object DefaultFavorites {
             chosenKeys.add(best.key)
             chosenPackages.add(best.packageName)
             result.add(best.toFavorite())
-            if (result.size >= FavoriteListOps.MAX) break
+            if (result.size >= FavoriteListOps.MAX_VISIBLE) break
         }
         return result
     }

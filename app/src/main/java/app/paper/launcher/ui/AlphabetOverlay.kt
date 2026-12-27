@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -27,6 +26,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.paper.launcher.core.EdgeScrubController
+import app.paper.launcher.core.EdgeStripGeometry
 import app.paper.launcher.core.LetterStripGeometry
 import kotlin.math.abs
 
@@ -68,20 +70,34 @@ fun EdgeAlphabetOverlay(
         val touchWidthPx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
         val endInsetPx = with(density) { endInset.toPx() }
         val exclusionHeightPx = with(density) { EXCLUSION_HEIGHT.toPx() }
+        val viewWidthPx = with(density) { maxWidth.roundToPx() }
+        val viewHeightPx = with(density) { maxHeight.roundToPx() }
+        val touchRect = remember(
+            viewWidthPx,
+            viewHeightPx,
+            stripTopPx,
+            stripHeightPx,
+            touchWidthPx,
+            endInsetPx,
+        ) {
+            EdgeStripGeometry.touchRect(
+                viewWidth = viewWidthPx,
+                viewHeight = viewHeightPx,
+                stripTopPx = stripTopPx,
+                stripHeightPx = stripHeightPx,
+                edgeWidthPx = touchWidthPx,
+                endInsetPx = endInsetPx,
+            )
+        }
+        val exclusionRect = remember(touchRect, exclusionHeightPx) {
+            EdgeStripGeometry.exclusionRect(touchRect, exclusionHeightPx)
+        }
         val active = vm.menuTarget == null && !vm.showOptions && vm.picker == null
 
-        DisposableEffect(view, active, stripTopPx, stripHeightPx, touchWidthPx, endInsetPx, exclusionHeightPx) {
+        DisposableEffect(view, active, exclusionRect) {
             if (active) {
-                // The system caps gesture exclusion to 200dp vertically per edge. Request
-                // exactly the bottom 200dp of the alphabet strip (aosp keeps the bottom
-                // portion when a taller rect is clamped), so behaviour is deterministic.
-                val right = (view.width - endInsetPx).toInt().coerceIn(0, view.width)
-                val left = (right - touchWidthPx).toInt().coerceAtLeast(0)
-                val bottom = (stripTopPx + stripHeightPx).toInt().coerceIn(0, view.height)
-                val top = (bottom - exclusionHeightPx).toInt().coerceAtLeast(stripTopPx.toInt()).coerceIn(0, view.height)
-                runCatching {
-                    view.systemGestureExclusionRects = listOf(Rect(left, top, right, bottom))
-                }
+                val rect = Rect(exclusionRect.left, exclusionRect.top, exclusionRect.right, exclusionRect.bottom)
+                runCatching { view.systemGestureExclusionRects = listOf(rect) }
             } else {
                 runCatching { view.systemGestureExclusionRects = emptyList() }
             }
@@ -113,53 +129,46 @@ fun EdgeAlphabetOverlay(
 
         Box(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .padding(end = endInset),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(EDGE_TOUCH_WIDTH)
-                    .pointerInput(vm, stripTopPx, stripHeightPx) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-                            val initial = LetterStripGeometry.letterAt(
-                                y = down.position.y,
-                                top = stripTopPx,
+                .align(Alignment.TopEnd)
+                .padding(top = stripTop, end = endInset)
+                .width(EDGE_TOUCH_WIDTH)
+                .height(stripHeight)
+                .pointerInput(vm, stripHeightPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val scrub = EdgeScrubController { y ->
+                            LetterStripGeometry.letterAt(
+                                y = y,
+                                top = 0f,
                                 height = stripHeightPx,
                                 letters = vm.alphabetLetters,
                             )
-                            vm.beginAlphabet(initial)
-                            tickHaptic(view)
-                            var last = initial
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    change.consume()
-                                    if (!change.pressed) break
-                                    val letter = LetterStripGeometry.letterAt(
-                                        y = change.position.y,
-                                        top = stripTopPx,
-                                        height = stripHeightPx,
-                                        letters = vm.alphabetLetters,
-                                    )
-                                    if (letter != last) {
-                                        last = letter
-                                        vm.selectLetter(letter)
-                                        tickHaptic(view)
-                                    }
-                                }
-                            } finally {
-                                vm.endAlphabet()
-                            }
                         }
-                    },
-            )
-        }
+                        val initial = scrub.down(down.position.y)
+                        vm.beginAlphabet(initial)
+                        tickHaptic(view)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                // Up, system Back-gesture cancel and rotation cancellation all
+                                // arrive with the pointer unpressed (or gone): end before any
+                                // letter change or haptic so the cancel itself emits neither.
+                                if (!change.pressed) break
+                                scrub.move(change.position.y)?.let { letter ->
+                                    vm.selectLetter(letter)
+                                    tickHaptic(view)
+                                }
+                            }
+                        } finally {
+                            scrub.end()
+                            vm.endAlphabet()
+                        }
+                    }
+                },
+        )
     }
 }
 

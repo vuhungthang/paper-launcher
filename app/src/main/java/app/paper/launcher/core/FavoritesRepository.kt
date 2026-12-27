@@ -6,31 +6,53 @@ interface FavoritesStorage {
     fun write(text: String)
 }
 
+sealed interface FavoritesLoadOutcome {
+    data class Loaded(val data: FavoritesData) : FavoritesLoadOutcome
+    data object ReadFailed : FavoritesLoadOutcome
+}
+
 class FavoritesRepository(private val storage: FavoritesStorage) {
-    fun load(): FavoritesData {
-        val primaryText = runCatching { storage.readPrimary() }.getOrNull()
+    fun loadOutcome(): FavoritesLoadOutcome {
+        var readFailed = false
+        val primaryText = try {
+            storage.readPrimary()
+        } catch (_: Throwable) {
+            readFailed = true
+            null
+        }
+        val backupText = try {
+            storage.readBackup()
+        } catch (_: Throwable) {
+            readFailed = true
+            null
+        }
         val primary = FavoritesCodec.decode(primaryText)
-        val backupText = runCatching { storage.readBackup() }.getOrNull()
         val backup = FavoritesCodec.decode(backupText)
 
         if (primary is DecodeResult.Valid) {
             val lostEverything = primary.skippedMalformed && primary.data.favorites.isEmpty()
             if (lostEverything && backup is DecodeResult.Valid) {
                 heal(backup.data)
-                return backup.data
+                return FavoritesLoadOutcome.Loaded(backup.data)
             }
             if (primary.skippedMalformed) {
                 heal(primary.data)
             }
-            return primary.data
+            return FavoritesLoadOutcome.Loaded(primary.data)
         }
 
         if (backup is DecodeResult.Valid) {
             heal(backup.data)
-            return backup.data
+            return FavoritesLoadOutcome.Loaded(backup.data)
         }
 
-        return FavoritesData(initialized = false, favorites = emptyList())
+        if (readFailed) return FavoritesLoadOutcome.ReadFailed
+        return FavoritesLoadOutcome.Loaded(FavoritesData(initialized = false, favorites = emptyList()))
+    }
+
+    fun load(): FavoritesData = when (val outcome = loadOutcome()) {
+        is FavoritesLoadOutcome.Loaded -> outcome.data
+        FavoritesLoadOutcome.ReadFailed -> FavoritesData(initialized = false, favorites = emptyList())
     }
 
     private fun heal(data: FavoritesData) {
@@ -40,7 +62,7 @@ class FavoritesRepository(private val storage: FavoritesStorage) {
     fun save(data: FavoritesData) {
         val clean = FavoritesData(
             initialized = data.initialized,
-            favorites = data.favorites.take(FavoriteListOps.MAX),
+            favorites = data.favorites.filter { it.userSerial >= 0 }.take(FavoriteListOps.MAX_STORED),
         )
         runCatching { storage.write(FavoritesCodec.encode(clean)) }
     }

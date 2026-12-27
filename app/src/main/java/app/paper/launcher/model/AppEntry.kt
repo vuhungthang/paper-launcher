@@ -1,5 +1,7 @@
 package app.paper.launcher.model
 
+import app.paper.launcher.core.LabelSanitizer
+
 data class AppKey(
     val packageName: String,
     val activityName: String,
@@ -19,7 +21,9 @@ data class AppEntry(
         get() = AppKey(packageName, activityName, userSerial)
 
     val displayLabel: String
-        get() = label.ifBlank { packageName }
+        get() = LabelSanitizer.display(label, packageName)
+
+    fun canOfferUninstall(systemStateKnown: Boolean): Boolean = systemStateKnown && !isSystemApp
 }
 
 data class Favorite(
@@ -33,7 +37,7 @@ data class Favorite(
         get() = AppKey(packageName, activityName, userSerial)
 
     val displayLabel: String
-        get() = label.ifBlank { packageName }
+        get() = LabelSanitizer.display(label, packageName)
 
     fun toAppEntry(isWork: Boolean = false): AppEntry = AppEntry(
         packageName = packageName,

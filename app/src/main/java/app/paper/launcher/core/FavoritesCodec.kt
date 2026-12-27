@@ -28,11 +28,11 @@ object FavoritesCodec {
         val builder = StringBuilder()
         builder.append(HEADER).append('\n')
         builder.append("initialized=").append(if (data.initialized) '1' else '0').append('\n')
-        for (favorite in data.favorites.take(FavoriteListOps.MAX)) {
+        for (favorite in data.favorites.filter { it.userSerial >= 0 }.take(FavoriteListOps.MAX_STORED)) {
             builder.append("favorite=")
-                .append(encodeField(favorite.packageName)).append('|')
-                .append(encodeField(favorite.activityName)).append('|')
-                .append(encodeField(favorite.label)).append('|')
+                .append(encodeField(LabelSanitizer.sanitize(favorite.packageName))).append('|')
+                .append(encodeField(LabelSanitizer.sanitize(favorite.activityName))).append('|')
+                .append(encodeField(LabelSanitizer.sanitize(favorite.label))).append('|')
                 .append(favorite.userSerial).append('|')
                 .append(if (favorite.isSystemApp) '1' else '0')
                 .append('\n')
@@ -43,7 +43,8 @@ object FavoritesCodec {
     /**
      * Tolerant reader: the header must match, but individual malformed/unknown entries
      * are skipped so readable valid favorites survive; duplicates are dropped and the
-     * list is capped at six. Missing or wrong-type data is reported as [DecodeResult.Invalid].
+     * list is capped at the stored bound (six visible plus remembered hidden entries).
+     * Missing or wrong-type data is reported as [DecodeResult.Invalid].
      */
     fun decode(text: String?): DecodeResult {
         if (text.isNullOrBlank()) return DecodeResult.Invalid
@@ -71,7 +72,7 @@ object FavoritesCodec {
                     val favorite = parseFavorite(line.removePrefix("favorite="))
                     if (favorite == null) {
                         skippedMalformed = true
-                    } else if (seenKeys.add(favorite.key) && favorites.size < FavoriteListOps.MAX) {
+                    } else if (seenKeys.add(favorite.key) && favorites.size < FavoriteListOps.MAX_STORED) {
                         favorites.add(favorite)
                     }
                 }
@@ -94,10 +95,11 @@ object FavoritesCodec {
     private fun parseFavorite(payload: String): Favorite? {
         val parts = payload.split('|')
         if (parts.size != 5) return null
-        val packageName = decodeField(parts[0]) ?: return null
-        val activityName = decodeField(parts[1]) ?: return null
-        val label = decodeField(parts[2]) ?: return null
+        val packageName = decodeField(parts[0])?.let { LabelSanitizer.sanitize(it) } ?: return null
+        val activityName = decodeField(parts[1])?.let { LabelSanitizer.sanitize(it) } ?: return null
+        val label = decodeField(parts[2])?.let { LabelSanitizer.sanitize(it) } ?: return null
         val userSerial = parts[3].toLongOrNull() ?: return null
+        if (userSerial < 0) return null
         if (packageName.isEmpty() || activityName.isEmpty()) return null
         val isSystem = when (parts[4]) {
             "1" -> true

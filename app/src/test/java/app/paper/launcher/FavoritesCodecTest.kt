@@ -1,9 +1,11 @@
 package app.paper.launcher
 
 import app.paper.launcher.core.DecodeResult
+import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.FavoritesCodec
 import app.paper.launcher.core.FavoritesData
 import app.paper.launcher.model.Favorite
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +21,9 @@ class FavoritesCodecTest {
             Favorite("com.android.camera2", "Camera", "", 0L, isSystemApp = true),
         ),
     )
+
+    private fun b64(value: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
 
     @Test
     fun roundTrip_preservesOrderFieldsAndUnicode() {
@@ -50,10 +55,10 @@ class FavoritesCodecTest {
             "{\"favorites\": []}",
             "[1, 2, 3]",
             "paper-favorites-v",
-            "paper-favorites-v1", // header only, truncated
+            "paper-favorites-v1",
             "paper-favorites-v1\n",
             "paper-favorites-v1\nextra=unknown\nonly\n",
-            "paper-favorites-v1\ninitialized=2\n", // no favorites and malformed initialized
+            "paper-favorites-v1\ninitialized=2\n",
         )
         for (text in invalid) {
             assertTrue("Expected invalid for: $text", FavoritesCodec.decode(text) is DecodeResult.Invalid)
@@ -97,8 +102,42 @@ class FavoritesCodecTest {
         ).trimEnd('\n')
         val mixed = valid + "\nfavorite=only|two\nfavorite=***|abc|def|0|0\nfavorite=cGtn|YWN0|bGFiZWw|notanumber|0\n"
         val decoded = FavoritesCodec.decode(mixed) as DecodeResult.Valid
-        assertEquals(listOf("com.google.android.dialer", "com.google.android.apps.messaging"), decoded.data.favorites.map { it.packageName })
+        assertEquals(
+            listOf("com.google.android.dialer", "com.google.android.apps.messaging"),
+            decoded.data.favorites.map { it.packageName },
+        )
         assertTrue(decoded.skippedMalformed)
+    }
+
+    @Test
+    fun decode_rejectsNegativeUserIdsButKeepsValidEntries() {
+        val validLine = "favorite=${b64("pkg.ok")}|${b64("Main")}|${b64("Ok")}|0|0"
+        val negativeLine = "favorite=${b64("pkg.neg")}|${b64("Main")}|${b64("Neg")}|-1|0"
+        val text = "${FavoritesCodec.HEADER}\ninitialized=1\n$validLine\n$negativeLine\n"
+        val decoded = FavoritesCodec.decode(text) as DecodeResult.Valid
+        assertEquals(listOf("pkg.ok"), decoded.data.favorites.map { it.packageName })
+        assertTrue(decoded.skippedMalformed)
+
+        val encoded = FavoritesCodec.encode(
+            FavoritesData(true, listOf(Favorite("pkg.neg", "Main", "Neg", -5L)))
+        )
+        val onlyNegative = FavoritesCodec.decode(encoded) as DecodeResult.Valid
+        assertTrue(onlyNegative.data.favorites.isEmpty())
+    }
+
+    @Test
+    fun encodeAndDecode_cleanLabelsWithLineBreaksControlsAndBidiCharacters() {
+        val dirty = Favorite("pkg.notes", "Main", "Notes\n\t\u202Eevil\u0007", 0L)
+        val encoded = FavoritesCodec.encode(FavoritesData(true, listOf(dirty)))
+        // No raw injected lines: header + initialized + one favorite line.
+        assertEquals(3, encoded.trimEnd('\n').split('\n').size)
+        val decoded = FavoritesCodec.decode(encoded) as DecodeResult.Valid
+        assertEquals("Notes evil", decoded.data.favorites.single().label)
+
+        // Decoding a hand-crafted dirty label also cleans it.
+        val raw = "${FavoritesCodec.HEADER}\ninitialized=1\nfavorite=${b64("pkg.x")}|${b64("Main")}|${b64("A\nB \u202E\u0000 C")}|0|0\n"
+        val fromRaw = FavoritesCodec.decode(raw) as DecodeResult.Valid
+        assertEquals("A B C", fromRaw.data.favorites.single().label)
     }
 
     @Test
@@ -118,13 +157,26 @@ class FavoritesCodecTest {
     }
 
     @Test
-    fun decode_deduplicatesKeysAndCapsAtSix() {
-        val favorites = (1..8).map { Favorite("pkg$it", "Main", "App $it", 0L) } +
-            Favorite("pkg1", "Main", "Duplicate", 0L)
-        val encoded = FavoritesCodec.encode(FavoritesData(true, favorites))
-        val decoded = FavoritesCodec.decode(encoded) as DecodeResult.Valid
-        assertEquals(6, decoded.data.favorites.size)
-        assertEquals((1..6).map { "pkg$it" }, decoded.data.favorites.map { it.packageName })
+    fun decode_deduplicatesKeysAndCapsAtStoredBound() {
+        val duplicateFav = Favorite("pkg1", "Main", "App 1", 0L)
+        val dupEncoded = FavoritesCodec.encode(
+            FavoritesData(true, listOf(duplicateFav, duplicateFav.copy(label = "App 1 again"), Favorite("pkg2", "Main", "App 2", 0L)))
+        )
+        val dupDecoded = FavoritesCodec.decode(dupEncoded) as DecodeResult.Valid
+        assertEquals(listOf("pkg1", "pkg2"), dupDecoded.data.favorites.map { it.packageName })
+
+        val many = (1..(FavoriteListOps.MAX_STORED + 5)).map { Favorite("pkg$it", "Main", "App $it", 0L) }
+        val decoded = FavoritesCodec.decode(FavoritesCodec.encode(FavoritesData(true, many))) as DecodeResult.Valid
+        assertEquals(FavoriteListOps.MAX_STORED, decoded.data.favorites.size)
+        assertEquals((1..FavoriteListOps.MAX_STORED).map { "pkg$it" }, decoded.data.favorites.map { it.packageName })
+    }
+
+    @Test
+    fun decode_overSixKeepsAllValidEntriesUpToStoredBound() {
+        val eight = (1..8).map { Favorite("pkg$it", "Main", "App $it", 0L) }
+        val decoded = FavoritesCodec.decode(FavoritesCodec.encode(FavoritesData(true, eight))) as DecodeResult.Valid
+        assertEquals(8, decoded.data.favorites.size)
+        assertEquals((1..8).map { "pkg$it" }, decoded.data.favorites.map { it.packageName })
     }
 
     @Test

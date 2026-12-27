@@ -43,7 +43,9 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
     val target = vm.menuTarget ?: return
     val entry = target.entry
     val isFavorite = vm.isFavorite(entry.key)
-    val favoritesFull = vm.favorites.size >= FavoriteListOps.MAX
+    val favoritesFull = vm.visibleFavorites.size >= FavoriteListOps.MAX_VISIBLE
+    val systemStateKnown = vm.isSystemStateKnown(entry)
+    val canUninstall = vm.canOfferUninstall(entry)
 
     Box(Modifier.fillMaxSize()) {
         ScrimTap(onDismiss = vm::closeMenu, modifier = Modifier.fillMaxSize())
@@ -67,9 +69,9 @@ fun ContextMenuOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInf
             )
             Spacer(Modifier.height(8.dp))
             MenuAction("App info", look) { vm.openAppInfo(entry) }
-            if (!entry.isSystemApp) {
+            if (canUninstall) {
                 MenuAction("Uninstall", look) { vm.uninstall(entry) }
-            } else {
+            } else if (systemStateKnown && entry.isSystemApp) {
                 BasicText(
                     text = "System app — cannot be uninstalled.",
                     style = PaperType.secondary(look, 13f),
@@ -151,7 +153,7 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        if (vm.favorites.size < FavoriteListOps.MAX) {
+        if (vm.visibleFavorites.size < FavoriteListOps.MAX_VISIBLE) {
             TextAction("Add favorite", look) { vm.openPicker(PickerRequest.Add) }
         } else {
             BasicText(
@@ -232,7 +234,7 @@ private fun FavoriteEditRow(
             )
             if (!available) {
                 BasicText(
-                    text = "Unavailable",
+                    text = "Not shown",
                     style = PaperType.secondary(look, 12f),
                     modifier = Modifier.padding(start = 8.dp),
                 )

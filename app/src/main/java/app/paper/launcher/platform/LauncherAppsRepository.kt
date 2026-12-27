@@ -15,6 +15,7 @@ import android.os.UserManager
 import android.provider.MediaStore
 import android.provider.Telephony
 import app.paper.launcher.core.DefaultFavorites
+import app.paper.launcher.core.LabelSanitizer
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.AppKey
 import app.paper.launcher.model.Favorite
@@ -24,12 +25,6 @@ data class LoadedApps(
     val profiles: Set<Long>,
     val mainUserSerial: Long,
 )
-
-enum class PackagePresence {
-    INSTALLED,
-    NOT_INSTALLED,
-    UNKNOWN,
-}
 
 class LauncherAppsRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -42,7 +37,22 @@ class LauncherAppsRepository(context: Context) {
     fun mainUserSerial(): Long =
         runCatching { userManager.getSerialNumberForUser(mainUser) }.getOrDefault(0L)
 
-    fun userHandleForSerial(serial: Long): UserHandle? = userForSerial(serial)
+    fun userHandleForSerial(serial: Long): UserHandle? {
+        if (serial < 0) return null
+        return runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
+    }
+
+    /**
+     * Converts the int user id carried by package broadcasts (EXTRA_USER_HANDLE) to the
+     * persistent user serial used as part of favorite identity.
+     */
+    fun serialForUserId(userId: Int): Long? {
+        if (userId < 0) return null
+        return runCatching {
+            val handle = UserHandle.getUserHandleForUid(userId * 100_000)
+            userManager.getSerialNumberForUser(handle)
+        }.getOrNull()
+    }
 
     fun loadApps(): LoadedApps {
         val mainSerial = mainUserSerial()
@@ -67,9 +77,10 @@ class LauncherAppsRepository(context: Context) {
                 if (pkg == ownPackage) continue
                 val activity = component.className ?: continue
                 val appInfo = runCatching { info.applicationInfo }.getOrNull()
-                val label = runCatching { info.label?.toString()?.trim() }
+                val label = runCatching { info.label?.toString() }
                     .getOrNull()
                     .orEmpty()
+                    .let { LabelSanitizer.sanitize(it) }
                 val isSystem = appInfo != null &&
                     (appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
                 val isSuspended = appInfo != null &&
@@ -93,27 +104,13 @@ class LauncherAppsRepository(context: Context) {
         )
     }
 
-    fun installedPresence(favorite: Favorite, loadedProfiles: Set<Long>): PackagePresence {
-        val user = userForSerial(favorite.userSerial) ?: return PackagePresence.NOT_INSTALLED
-        if (favorite.userSerial !in loadedProfiles) return PackagePresence.UNKNOWN
-        if (!profileAvailable(user)) return PackagePresence.UNKNOWN
-        return try {
-            launcherApps.getApplicationInfo(favorite.packageName, 0, user)
-            PackagePresence.INSTALLED
-        } catch (_: PackageManager.NameNotFoundException) {
-            PackagePresence.NOT_INSTALLED
-        } catch (_: Throwable) {
-            PackagePresence.UNKNOWN
-        }
-    }
-
     /**
-     * Best-effort suspension check for a favorite in any profile: ApplicationInfo flags via
-     * LauncherApps, the current-user PackageManager check for the main user, and the
+     * Best-effort suspension check for a favorite in any profile: ApplicationInfo flags
+     * via LauncherApps, the current-user PackageManager check for the main user, and the
      * suspended-package launcher extras (non-null when the suspender provided extras).
      */
     fun isFavoriteSuspended(favorite: Favorite, loadedProfiles: Set<Long>): Boolean {
-        val user = userForSerial(favorite.userSerial) ?: return false
+        val user = userHandleForSerial(favorite.userSerial) ?: return false
         if (favorite.userSerial !in loadedProfiles) return false
         val info = runCatching {
             launcherApps.getApplicationInfo(favorite.packageName, 0, user)
@@ -129,26 +126,6 @@ class LauncherAppsRepository(context: Context) {
             launcherApps.getSuspendedPackageLauncherExtras(favorite.packageName, user)
         }.getOrNull()
         return extras != null
-    }
-
-    /**
-     * Packages that currently have any installer session (update/install in progress) in
-     * this user or a managed profile, as (packageName, userSerial) pairs. Used to avoid
-     * mistaking an update window for an uninstall.
-     */
-    fun activeInstallSessionKeys(): Set<Pair<String, Long>> {
-        val result = HashSet<Pair<String, Long>>()
-        runCatching {
-            val sessions = launcherApps.allPackageInstallerSessions ?: return@runCatching
-            for (session in sessions) {
-                val pkg = runCatching { session.appPackageName }.getOrNull() ?: continue
-                if (pkg.isBlank()) continue
-                val user = runCatching { session.user }.getOrNull() ?: continue
-                val serial = runCatching { userManager.getSerialNumberForUser(user) }.getOrNull() ?: continue
-                result.add(pkg to serial)
-            }
-        }
-        return result
     }
 
     /**
@@ -226,21 +203,6 @@ class LauncherAppsRepository(context: Context) {
         return hints
     }
 
-    private fun profileAvailable(user: UserHandle): Boolean {
-        val running = runCatching { userManager.isUserRunning(user) }.getOrElse { return false }
-        if (!running) return false
-        val unlocked = runCatching { userManager.isUserUnlocked(user) }.getOrElse { return false }
-        if (!unlocked) return false
-        if (user != mainUser) {
-            val quiet = runCatching { userManager.isQuietModeEnabled(user) }.getOrElse { return false }
-            if (quiet) return false
-        }
-        return true
-    }
-
-    private fun userForSerial(serial: Long): UserHandle? =
-        runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
-
     fun registerCallback(callback: LauncherApps.Callback) {
         launcherApps.registerCallback(callback)
     }
@@ -250,14 +212,14 @@ class LauncherAppsRepository(context: Context) {
     }
 
     fun startMainActivity(entry: AppEntry) {
-        val user = userForSerial(entry.userSerial)
+        val user = userHandleForSerial(entry.userSerial)
             ?: throw IllegalStateException("Profile unavailable")
         val component = ComponentName(entry.packageName, entry.activityName)
         launcherApps.startMainActivity(component, user, null, null)
     }
 
     fun startAppDetailsActivity(entry: AppEntry) {
-        val user = userForSerial(entry.userSerial)
+        val user = userHandleForSerial(entry.userSerial)
             ?: throw IllegalStateException("Profile unavailable")
         val component = ComponentName(entry.packageName, entry.activityName)
         launcherApps.startAppDetailsActivity(component, user, null, null)

@@ -33,12 +33,12 @@ class AppIdentityTest {
         assertEquals(listOf("com.a.notes", "com.b.notes"), grouped.map { it.packageName })
         assertEquals(2, AppSearch.filter(listOf(first, second), "notes").size)
 
-        val both = FavoriteListOps.add(FavoriteListOps.add(emptyList(), first), second)
+        val both = FavoriteListOps.add(FavoriteListOps.add(emptyList(), first, emptySet()), second, setOf(first.key))
         assertEquals(2, both.size)
         val afterRemove = FavoriteListOps.remove(both, first.key)
         assertEquals(listOf(second.key), afterRemove.map { it.key })
 
-        val afterToggleFirst = FavoriteListOps.toggle(both, first)
+        val afterToggleFirst = FavoriteListOps.toggle(both, first, both.map { it.key }.toSet())
         assertFalse(afterToggleFirst.added)
         assertEquals(listOf(second.key), afterToggleFirst.favorites.map { it.key })
     }
@@ -53,8 +53,8 @@ class AppIdentityTest {
         assertEquals(listOf("EntryOne", "EntryTwo"), grouped.map { it.activityName })
         assertEquals(2, AppSearch.filter(listOf(first, second), "two").size)
 
-        var favorites = FavoriteListOps.add(emptyList(), first)
-        favorites = FavoriteListOps.add(favorites, second)
+        var favorites = FavoriteListOps.add(emptyList(), first, emptySet())
+        favorites = FavoriteListOps.add(favorites, second, setOf(first.key))
         assertEquals(2, favorites.size)
 
         // Replacing one entry with a new app leaves the other entry intact.
@@ -82,8 +82,8 @@ class AppIdentityTest {
         val grouped = AppAlphabet.group(listOf(work, personal)).flatMap { it.apps }
         assertEquals(listOf(0L, 10L), grouped.map { it.userSerial })
 
-        var favorites = FavoriteListOps.add(emptyList(), personal)
-        favorites = FavoriteListOps.add(favorites, work)
+        var favorites = FavoriteListOps.add(emptyList(), personal, emptySet())
+        favorites = FavoriteListOps.add(favorites, work, setOf(personal.key))
         assertEquals(2, favorites.size)
         val afterRemovePersonal = FavoriteListOps.remove(favorites, personal.key)
         assertEquals(listOf(work.key), afterRemovePersonal.map { it.key })
@@ -106,5 +106,16 @@ class AppIdentityTest {
         assertNotEquals(favorite.key, Favorite("com.example.app", "com.example.app.Main", "App", 0L).key)
         assertNotEquals(favorite.key, Favorite("com.example.other", "com.example.app.Main", "App", 10L).key)
         assertTrue(favorite.key == Favorite("com.example.app", "com.example.app.Main", "App", 10L).key)
+    }
+
+    @Test
+    fun uninstallIsNotOfferedUntilSystemStateIsKnown() {
+        val userApp = AppEntry("pkg.user", "Main", "User", 0L, isSystemApp = false)
+        assertFalse(userApp.canOfferUninstall(systemStateKnown = false))
+        assertTrue(userApp.canOfferUninstall(systemStateKnown = true))
+
+        val systemApp = userApp.copy(isSystemApp = true)
+        assertFalse(systemApp.canOfferUninstall(systemStateKnown = false))
+        assertFalse(systemApp.canOfferUninstall(systemStateKnown = true))
     }
 }

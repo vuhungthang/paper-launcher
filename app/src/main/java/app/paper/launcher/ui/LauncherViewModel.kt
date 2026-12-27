@@ -25,9 +25,9 @@ import app.paper.launcher.core.AppAlphabet
 import app.paper.launcher.core.DefaultFavorites
 import app.paper.launcher.core.FavoriteListOps
 import app.paper.launcher.core.FavoritesData
+import app.paper.launcher.core.FavoritesLoadOutcome
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
-import app.paper.launcher.core.MissingFavoritesPolicy
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
@@ -36,13 +36,10 @@ import app.paper.launcher.model.Favorite
 import app.paper.launcher.platform.FileFavoriteStorage
 import app.paper.launcher.platform.LauncherAppsRepository
 import app.paper.launcher.platform.LoadedApps
-import app.paper.launcher.platform.PackagePresence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class LauncherScreen {
@@ -65,19 +62,15 @@ sealed interface PickerRequest {
     data class Replace(val index: Int) : PickerRequest
 }
 
-private data class LoadedStartup(
+private data class StartupInfo(
     val style: StyleSetting,
-    val favorites: FavoritesData,
     val mainUserSerial: Long,
     val animatorScale: Float,
 )
 
 private data class LoadComputation(
     val result: LoadedApps,
-    val installedKeys: Set<AppKey>,
-    val notInstalledKeys: Set<AppKey>,
     val suspendedKeys: Set<AppKey>,
-    val sessionKeys: Set<Pair<String, Long>>,
     val preferredPackages: Map<String, List<String>>,
 )
 
@@ -128,10 +121,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var reduceMotion by mutableStateOf(false)
         private set
 
-    private val writeMutex = Mutex()
-    private val updatingPackages = HashSet<String>()
-    private val confirmedRemovedPackages = HashSet<String>()
-    private val missingPolicy = MissingFavoritesPolicy(REMOVAL_GRACE_MS)
+    private var favoritesLoaded = false
+    private val pendingMutations = ArrayDeque<(List<Favorite>) -> List<Favorite>>()
+    private val saveQueue = ArrayDeque<FavoritesData>()
+    private var saveJob: Job? = null
     private var suspendedAppKeys: Set<AppKey> = emptySet()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -145,8 +138,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val launcherCallback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle?) {
-            updatingPackages.remove(packageName)
-            confirmedRemovedPackages.remove(packageName)
             refreshApps()
         }
 
@@ -159,10 +150,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
 
         override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
-            packageNames?.forEach {
-                updatingPackages.remove(it)
-                confirmedRemovedPackages.remove(it)
-            }
             refreshApps()
         }
 
@@ -181,26 +168,61 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
-            val startup = withContext(Dispatchers.IO) {
-                val storedStyle = StyleSetting.fromStored(
-                    runCatching { preferences().getString(KEY_STYLE, null) }.getOrNull()
-                )
-                val favData = favoritesRepo.load()
-                val serial = repo.mainUserSerial()
-                val scale = runCatching {
-                    Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-                }.getOrDefault(1f)
-                LoadedStartup(storedStyle, favData, serial, scale)
-            }
-            style = startup.style
-            initialized = startup.favorites.initialized
-            mainUserSerial = startup.mainUserSerial
-            favorites = startup.favorites.favorites
-            visibleFavorites = favorites
-            reduceMotion = Motion.effectiveDuration(startup.animatorScale) == 0
-            refreshApps()
+            loadFavoritesThenStart()
         }
         registerObservers()
+    }
+
+    private suspend fun loadFavoritesThenStart() {
+        val loaded = withContext(Dispatchers.IO) {
+            var result: FavoritesData? = null
+            var attempt = 0
+            while (attempt < 3 && result == null) {
+                val outcome = runCatching { favoritesRepo.loadOutcome() }.getOrNull()
+                if (outcome is FavoritesLoadOutcome.Loaded) {
+                    result = outcome.data
+                } else {
+                    attempt++
+                    if (attempt < 3) Thread.sleep(50L)
+                }
+            }
+            result ?: FavoritesData(initialized = false, favorites = emptyList())
+        }
+        favorites = loaded.favorites
+        initialized = loaded.initialized
+        favoritesLoaded = true
+
+        // Apply edits or removal signals that arrived before the saved list was read.
+        var mutated = false
+        while (pendingMutations.isNotEmpty()) {
+            val transformed = pendingMutations.removeFirst()(favorites)
+            if (transformed != favorites) {
+                favorites = transformed
+                mutated = true
+                initialized = true
+            }
+        }
+        visibleFavorites = if (appsLoaded) {
+            FavoritesReconciler.reconcile(favorites, apps, suspendedKeys = suspendedAppKeys).visible
+        } else {
+            favorites.take(FavoriteListOps.MAX_VISIBLE)
+        }
+        if (mutated) persistFavorites(favorites, initialized)
+
+        val startup = withContext(Dispatchers.IO) {
+            val storedStyle = StyleSetting.fromStored(
+                runCatching { preferences().getString(KEY_STYLE, null) }.getOrNull()
+            )
+            val serial = repo.mainUserSerial()
+            val scale = runCatching {
+                Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            }.getOrDefault(1f)
+            StartupInfo(storedStyle, serial, scale)
+        }
+        style = startup.style
+        mainUserSerial = startup.mainUserSerial
+        reduceMotion = Motion.effectiveDuration(startup.animatorScale) == 0
+        refreshApps()
     }
 
     private fun registerObservers() {
@@ -217,24 +239,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     Intent.ACTION_PACKAGE_REMOVED -> {
                         val replacing = received.getBooleanExtra(Intent.EXTRA_REPLACING, false)
                         val dataRemoved = received.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false)
-                        if (replacing) {
-                            updatingPackages.add(pkg)
-                        } else if (dataRemoved) {
-                            updatingPackages.remove(pkg)
-                            confirmedRemovedPackages.add(pkg)
-                        } else {
-                            updatingPackages.add(pkg)
+                        if (!replacing && dataRemoved) {
+                            handleFullRemoval(pkg, received)
                         }
                     }
 
                     Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
-                        updatingPackages.remove(pkg)
-                        confirmedRemovedPackages.add(pkg)
-                    }
-
-                    Intent.ACTION_PACKAGE_ADDED, Intent.ACTION_PACKAGE_REPLACED -> {
-                        updatingPackages.remove(pkg)
-                        confirmedRemovedPackages.remove(pkg)
+                        handleFullRemoval(pkg, received)
                     }
                 }
                 refreshApps()
@@ -293,6 +304,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun handleFullRemoval(pkg: String, intent: Intent) {
+        // Package broadcasts carry the user id in the platform-only int extra
+        // EXTRA_USER_HANDLE ("android.intent.extra.user_handle").
+        val userId = runCatching { intent.getIntExtra(EXTRA_USER_HANDLE, -1) }.getOrDefault(-1)
+        val serial = if (userId >= 0) {
+            repo.serialForUserId(userId)
+        } else {
+            repo.mainUserSerial()
+        } ?: return
+        updateFavorites { list -> FavoriteListOps.removeForPackageUser(list, pkg, serial) }
+    }
+
     fun onActivityResumed() {
         dateRefreshTick++
         // A configuration change cancels any in-flight scrub gesture; never leave the
@@ -317,44 +340,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         reloadJob?.cancel()
         reloadJob = viewModelScope.launch {
             delay(60)
+            if (!favoritesLoaded) return@launch
             loadAndApply()
         }
     }
 
     private suspend fun loadAndApply() {
         val favSnapshot = favorites
-        val updatingSnapshot = updatingPackages.toSet()
         val needHints = !initialized
         val computed = withContext(Dispatchers.IO) {
             runCatching {
                 val res = repo.loadApps()
-                val byKey = res.apps.associateBy { it.key }
-                val installed = HashSet<AppKey>()
-                val notInstalled = HashSet<AppKey>()
-                for (fav in favSnapshot) {
-                    if (fav.key in byKey) continue
-                    when (repo.installedPresence(fav, res.profiles)) {
-                        PackagePresence.INSTALLED, PackagePresence.UNKNOWN -> installed.add(fav.key)
-                        PackagePresence.NOT_INSTALLED -> notInstalled.add(fav.key)
-                    }
-                }
                 val suspended = HashSet<AppKey>()
                 for (fav in favSnapshot) {
                     if (repo.isFavoriteSuspended(fav, res.profiles)) suspended.add(fav.key)
                 }
-                val sessions = repo.activeInstallSessionKeys()
                 val hints = if (needHints) repo.resolveDefaultHints() else emptyMap()
-                LoadComputation(res, installed, notInstalled, suspended, sessions, hints)
+                LoadComputation(res, suspended, hints)
             }.getOrNull()
         } ?: return
-        applyLoaded(computed, favSnapshot, updatingSnapshot)
+        runCatching { applyLoaded(computed) }
     }
 
-    private fun applyLoaded(
-        computed: LoadComputation,
-        favSnapshot: List<Favorite>,
-        updatingSnapshot: Set<String>,
-    ) {
+    private fun applyLoaded(computed: LoadComputation) {
         val loadedApps = computed.result.apps
         apps = loadedApps
         mainUserSerial = computed.result.mainUserSerial
@@ -380,20 +388,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             defaultsCreated = true
         }
 
-        // Favorites added while this load was in flight are treated as temporarily
-        // unavailable rather than missing, so they cannot be purged by a stale snapshot.
-        val snapshotKeys = favSnapshot.map { it.key }.toHashSet()
-        val installedKeys = HashSet(computed.installedKeys)
-        for (fav in stored) {
-            if (fav.key !in appsByKey && fav.key !in snapshotKeys) installedKeys.add(fav.key)
-        }
-        val updatingKeys = HashSet<AppKey>()
-        for (fav in stored) {
-            val inSession = (fav.packageName to fav.userSerial) in computed.sessionKeys
-            if (fav.packageName in updatingPackages || fav.packageName in updatingSnapshot || inSession) {
-                updatingKeys.add(fav.key)
-            }
-        }
         val suspendedKeys = HashSet(computed.suspendedKeys)
         for ((key, app) in appsByKey) {
             if (app.isSuspended) suspendedKeys.add(key)
@@ -403,80 +397,64 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val reconciled = FavoritesReconciler.reconcile(
             favorites = stored,
             apps = loadedApps,
-            installedKeys = installedKeys,
-            updatingKeys = updatingKeys,
             suspendedKeys = suspendedKeys,
         )
-        val visibleKeys = reconciled.visible.map { it.key }.toHashSet()
-        val hiddenKeys = reconciled.hidden.map { it.key }.toHashSet()
-        val missingKeys = HashSet<AppKey>()
-        for (fav in stored) {
-            if (fav.key in visibleKeys || fav.key in hiddenKeys) continue
-            if (fav.key in computed.notInstalledKeys) missingKeys.add(fav.key)
-        }
-
-        val decision = missingPolicy.evaluate(
-            missingKeys = missingKeys,
-            confirmedRemovedPackages = confirmedRemovedPackages.toSet(),
-            now = System.currentTimeMillis(),
-        )
-
-        val kept = stored.filter { it.key !in decision.confirmedRemoved }
-        val visibleByKey = reconciled.visible
-            .filter { it.key !in decision.confirmedRemoved }
-            .associateBy { it.key }
-        val resolved = kept.map { fav -> visibleByKey[fav.key] ?: fav }
+        val visibleByKey = reconciled.visible.associateBy { it.key }
+        val resolved = stored.map { fav -> visibleByKey[fav.key] ?: fav }
         val finalVisible = resolved.filter { it.key in visibleByKey }
 
         favorites = resolved
         visibleFavorites = finalVisible
-        if (kept != before || defaultsCreated) {
+        if (resolved != before || defaultsCreated) {
             persistFavorites(resolved, initialized)
-        }
-        decision.nextCheckAtMs?.let { deadline ->
-            val waitMs = (deadline - System.currentTimeMillis() + 60L).coerceAtLeast(200L)
-            viewModelScope.launch {
-                delay(waitMs)
-                refreshApps()
-            }
         }
     }
 
     private fun persistFavorites(list: List<Favorite>, initializedFlag: Boolean) {
         val data = FavoritesData(initializedFlag, list)
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                writeMutex.withLock {
-                    runCatching { favoritesRepo.save(data) }
+        saveQueue.addLast(data)
+        if (saveJob?.isActive != true) {
+            saveJob = viewModelScope.launch {
+                while (saveQueue.isNotEmpty()) {
+                    val next = saveQueue.removeFirst()
+                    withContext(Dispatchers.IO) {
+                        runCatching { favoritesRepo.save(next) }
+                    }
                 }
             }
         }
     }
 
-    private fun applyFavorites(newList: List<Favorite>) {
+    private fun updateFavorites(transform: (List<Favorite>) -> List<Favorite>) {
+        if (!favoritesLoaded) {
+            pendingMutations.addLast(transform)
+            return
+        }
+        val newList = transform(favorites)
         if (newList == favorites) return
         favorites = newList
+        initialized = true
         refreshVisibleFromApps()
         persistFavorites(newList, initialized)
     }
 
     private fun refreshVisibleFromApps() {
         visibleFavorites = if (!appsLoaded) {
-            favorites
+            favorites.take(FavoriteListOps.MAX_VISIBLE)
         } else {
-            val byKey = apps.associateBy { it.key }
-            favorites.mapNotNull { fav ->
-                val app = byKey[fav.key]
-                if (app == null || app.isSuspended || fav.key in suspendedAppKeys) {
-                    null
-                } else {
-                    fav.copy(label = app.displayLabel, isSystemApp = app.isSystemApp)
-                }
-            }
+            FavoritesReconciler.reconcile(
+                favorites = favorites,
+                apps = apps,
+                suspendedKeys = suspendedAppKeys,
+            ).visible
         }
     }
 
     fun isFavorite(key: AppKey): Boolean = favorites.any { it.key == key }
+
+    fun isSystemStateKnown(entry: AppEntry): Boolean = apps.any { it.key == entry.key }
+
+    fun canOfferUninstall(entry: AppEntry): Boolean = entry.canOfferUninstall(isSystemStateKnown(entry))
 
     fun updateStyle(newStyle: StyleSetting) {
         if (style == newStyle) return
@@ -565,48 +543,80 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun chooseForPicker(entry: AppEntry) {
-        when (val request = picker) {
+        val request = picker ?: return
+        if (!favoritesLoaded) {
+            closePicker()
+            return
+        }
+        val visibleKeys = visibleFavorites.map { it.key }.toSet()
+        when (request) {
             PickerRequest.Add -> {
-                if (favorites.size >= FavoriteListOps.MAX) {
-                    showMessage("Favorites are full")
-                    return
-                }
                 if (isFavorite(entry.key)) {
                     showMessage("Already a favorite")
                     closePicker()
                     return
                 }
-                applyFavorites(FavoriteListOps.add(favorites, entry))
+                if (!FavoriteListOps.canAdd(favorites, visibleKeys)) {
+                    showMessage("Favorites are full")
+                    closePicker()
+                    return
+                }
+                val newList = FavoriteListOps.add(favorites, entry, visibleKeys)
+                updateFavorites { newList }
                 closePicker()
             }
 
             is PickerRequest.Replace -> {
-                applyFavorites(FavoriteListOps.replace(favorites, request.index, entry))
+                val index = request.index
+                if (index !in favorites.indices) {
+                    closePicker()
+                    return
+                }
+                val current = favorites[index]
+                val slotVisible = visibleFavorites.any { it.key == current.key }
+                if (!slotVisible &&
+                    visibleFavorites.size >= FavoriteListOps.MAX_VISIBLE &&
+                    !isFavorite(entry.key)
+                ) {
+                    showMessage("Favorites are full")
+                    closePicker()
+                    return
+                }
+                val newList = FavoriteListOps.replace(favorites, index, entry)
+                updateFavorites { newList }
                 closePicker()
             }
-
-            null -> Unit
         }
     }
 
     fun toggleFavoriteFor(entry: AppEntry) {
-        val result = FavoriteListOps.toggle(favorites, entry)
-        if (result.full) {
-            showMessage("Favorites are full")
-            menuTarget = null
+        menuTarget = null
+        if (!favoritesLoaded) {
+            updateFavorites { list ->
+                if (FavoriteListOps.contains(list, entry.key)) {
+                    FavoriteListOps.remove(list, entry.key)
+                } else {
+                    FavoriteListOps.add(list, entry, list.map { it.key }.toSet())
+                }
+            }
             return
         }
-        applyFavorites(result.favorites)
+        val visibleKeys = visibleFavorites.map { it.key }.toSet()
+        val result = FavoriteListOps.toggle(favorites, entry, visibleKeys)
+        if (result.full) {
+            showMessage("Favorites are full")
+            return
+        }
+        updateFavorites { result.favorites }
         showMessage(if (result.added) "Added to favorites" else "Removed from favorites")
-        menuTarget = null
     }
 
     fun removeFavorite(key: AppKey) {
-        applyFavorites(FavoriteListOps.remove(favorites, key))
+        updateFavorites { list -> FavoriteListOps.remove(list, key) }
     }
 
     fun moveFavorite(index: Int, delta: Int) {
-        applyFavorites(FavoriteListOps.move(favorites, index, index + delta))
+        updateFavorites { list -> FavoriteListOps.move(list, index, index + delta) }
     }
 
     fun launch(entry: AppEntry) {
@@ -630,7 +640,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun uninstall(entry: AppEntry) {
         menuTarget = null
-        if (entry.isSystemApp) return
+        if (!canOfferUninstall(entry)) return
         val user = repo.userHandleForSerial(entry.userSerial)
         if (user == null) {
             showMessage("Couldn't uninstall ${entry.displayLabel}")
@@ -686,6 +696,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private companion object {
         const val PREFS_NAME = "paper"
         const val KEY_STYLE = "style"
-        const val REMOVAL_GRACE_MS = 1_500L
+        const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
     }
 }

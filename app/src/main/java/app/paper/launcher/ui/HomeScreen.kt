@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.DateLabels
+import app.paper.launcher.core.HomeMetrics
 import app.paper.launcher.model.AppEntry
 import kotlin.math.abs
 
@@ -46,8 +47,8 @@ fun HomeScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
         val topPad = if (compactHeight) insets.top + 16.dp else maxOf(128.2.dp, insets.top + 48.dp)
-        val startPad = 36.6.dp + insets.start
-        val endPad = 56.dp + insets.end
+        val startPad = HomeMetrics.LEFT_MARGIN_DP.dp + insets.start
+        val endPad = 60.dp + insets.end
         val edgeZonePx = with(density) { EDGE_TOUCH_WIDTH.toPx() }
         val swipeThresholdPx = with(density) { 46.dp.toPx() }
 
@@ -105,7 +106,7 @@ fun HomeScreen(
                     showMark = true,
                     onClick = vm::openAllApps,
                     modifier = Modifier
-                        .padding(start = startPad, end = 24.dp + insets.end, top = topPad)
+                        .padding(start = startPad, end = endPad, top = topPad)
                         .semantics {
                             customActions = listOf(
                                 CustomAccessibilityAction("Home options") {
@@ -124,21 +125,15 @@ fun HomeScreen(
                                 start = startPad,
                                 end = endPad,
                                 top = 12.dp,
-                                bottom = insets.bottom + 28.dp,
+                                bottom = insets.bottom + HomeMetrics.BOTTOM_GAP_DP.dp,
                             ),
                         verticalArrangement = Arrangement.Bottom,
                     ) {
                         val visible = vm.visibleFavorites
                         if (visible.isEmpty()) {
-                            when {
-                                !vm.appsLoaded -> Unit
-                                vm.favorites.isEmpty() -> BasicText(
+                            if (vm.appsLoaded && vm.favorites.isEmpty()) {
+                                BasicText(
                                     text = "Long press empty space to add favorites",
-                                    style = PaperType.secondary(look, 16f),
-                                )
-
-                                else -> BasicText(
-                                    text = "Favorites are unavailable right now",
                                     style = PaperType.secondary(look, 16f),
                                 )
                             }
@@ -175,7 +170,7 @@ private fun FavoriteRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.3.dp)
+            .heightIn(min = HomeMetrics.ROW_HEIGHT_DP.dp)
             .semantics {
                 if (description != null) contentDescription = description
                 customActions = listOf(
