@@ -15,7 +15,7 @@ I wanted fewer distractions on my phone: no icons, no badges, no feed, just the 
 
 - **Home screen.** Weekday and date in Newsreader, a small handwritten mark, and up to six favorites as text only — no icons, dividers or unread dots. Dates and weekday names use the device locale.
 - **Favorites.** First run offers up to six defaults that are actually installed; you can add, remove, replace and reorder them. Six are shown and up to twelve remembered, so a temporarily unavailable app returns in its place.
-- **All apps and search.** Swipe up on the home background to open all apps; inline search ignores case, accents and extra whitespace. Apps update without a restart, work-profile apps launch in their own profile, and Paper does not list itself.
+- **All apps and search.** Swipe up on the home background to open all apps; inline search ignores case, accents and extra whitespace and orders results best match first (exact name, then prefix, then a later word, then contained) in one flat list, while the empty-query list stays grouped by letter. Apps update without a restart, work-profile apps launch in their own profile, and Paper does not list itself.
 - **Edge alphabet.** Drag the edge strip (right in LTR, mirrored in RTL) to scrub A–Z plus `#` with a light haptic tick per letter; releasing leaves the list open. Accented and Vietnamese letters sort under their base letter.
 - **Gesture navigation.** The alphabet strip is a system gesture exclusion area, so vertical scrubs along it do not trigger Back; Back works outside the strip and does nothing on plain home.
 - **Long press and styles.** Long-press any app for App info, Uninstall (hidden for system apps) and favorite toggle. Mono (default) and Paper each follow system light/dark for four looks.
@@ -41,7 +41,7 @@ I collaborated with AI agents to make it: I made the design decisions and tested
 - **No network permission.** The manifest requests only `REQUEST_DELETE_PACKAGES` for the system uninstaller and no `INTERNET`. ([AndroidManifest.xml](app/src/main/AndroidManifest.xml))
 - **Saving and loading.** Favorites save atomically to a primary and backup file in a tolerant versioned format; settings writes are serialized and coalesced off the main thread. ([FileFavoriteStorage.kt](app/src/main/java/app/paper/launcher/platform/FileFavoriteStorage.kt))
 - **Performance work.** App loading, sorting and grouping run off the main thread; search filters precomputed keys; lists use `LazyColumn`; the paper grain is a cached bitmap. ([LauncherViewModel.kt](app/src/main/java/app/paper/launcher/ui/LauncherViewModel.kt))
-- **Tests.** 252 JUnit 4 tests in 27 files pass for debug and release variants on the JVM. ([app/src/test/java/app/paper/launcher/](app/src/test/java/app/paper/launcher/))
+- **Tests.** 284 JUnit 4 tests in 28 files pass for debug and release variants on the JVM. ([app/src/test/java/app/paper/launcher/](app/src/test/java/app/paper/launcher/))
 - **Accessibility and RTL.** 48 dp targets, TalkBack labels and actions, and tested body contrast of at least 4.5:1; RTL mirrors the edge strip and calendar columns. ([AccessibilityLabels.kt](app/src/main/java/app/paper/launcher/core/AccessibilityLabels.kt))
 
 ## Build, test and run
