@@ -25,12 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
 import app.paper.launcher.core.OverlayInsets
+import app.paper.launcher.core.QueryScrollTracker
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
@@ -524,6 +527,17 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         }
     }
     val filtered = vm.pickerApps
+    val pickerListState = rememberLazyListState()
+    // Keep the best match visible at the top after each query change,
+    // mirroring AllAppsScreen (including retrying when results were
+    // absent and then appear).
+    val pickerScrollTracker = remember { QueryScrollTracker(vm.pickerQuery) }
+    LaunchedEffect(vm.pickerQuery, filtered) {
+        if (pickerScrollTracker.shouldScroll(vm.pickerQuery, filtered.isNotEmpty())) {
+            pickerListState.scrollToItem(0, 0)
+            pickerScrollTracker.markScrolled()
+        }
+    }
     val density = LocalDensity.current
 
     BoxWithConstraints(
@@ -598,6 +612,7 @@ fun PickerOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
                 Spacer(Modifier.height(listTopPaddingDp.dp))
             }
             LazyColumn(
+                state = pickerListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()

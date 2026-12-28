@@ -15,15 +15,25 @@ data class AppListGrouping(
 
 object AllAppsGrouping {
     fun build(apps: List<AppEntry>, query: String): AppListGrouping {
-        val filtered = if (query.isBlank()) apps else AppSearch.filter(apps, query)
-        val sections = AppAlphabet.groupSorted(filtered)
-        val headerIndices = HashSet<Int>()
-        var index = 0
-        for (section in sections) {
-            headerIndices.add(index)
-            index += 1 + section.apps.size
+        // Empty (or whitespace/normalizes-to-empty) query: today's
+        // alphabetical letter grouping, unchanged.
+        if (AppSearch.searchKey(query).isEmpty()) {
+            val sections = AppAlphabet.groupSorted(apps)
+            val headerIndices = HashSet<Int>()
+            var index = 0
+            for (section in sections) {
+                headerIndices.add(index)
+                index += 1 + section.apps.size
+            }
+            return AppListGrouping(sections = sections, headerIndices = headerIndices)
         }
-        return AppListGrouping(sections = sections, headerIndices = headerIndices)
+        // Non-empty query: one flat ranked list (best match first). Letter
+        // groups would contradict relevance order, so there is a single
+        // section holding every result in ranked order.
+        val ranked = AppSearch.filter(apps, query)
+        if (ranked.isEmpty()) return AppListGrouping(sections = emptyList(), headerIndices = emptySet())
+        val section = AppSection(ranked.first().baseLetter, ranked)
+        return AppListGrouping(sections = listOf(section), headerIndices = setOf(0))
     }
 
     fun resolve(

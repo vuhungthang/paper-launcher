@@ -26,10 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -49,9 +46,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.paper.launcher.core.AccessibilityLabels
 import app.paper.launcher.core.AppAlphabet
+import app.paper.launcher.core.AppSearch
 import app.paper.launcher.core.DateLabels
 import app.paper.launcher.core.ListLayoutPolicy
 import app.paper.launcher.core.ListScreenKind
+import app.paper.launcher.core.QueryScrollTracker
 import app.paper.launcher.model.AppEntry
 
 @Composable
@@ -175,9 +174,11 @@ fun AllAppsScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = plan.bottomSafeInsetDp.dp + 28.dp),
                     ) {
-                        sections.forEach { section ->
-                            item(key = "header-${section.letter}") {
-                                if (plan.showSectionHeaders) {
+                        sections.forEachIndexed { sectionIndex, section ->
+                            item(key = "header-${section.letter}-$sectionIndex") {
+                                // Letter headers only for the empty-query grouped
+                                // list; search results are one flat ranked list.
+                                if (plan.showSectionHeaders && AppSearch.searchKey(vm.query).isEmpty()) {
                                     BasicText(
                                         text = section.letter.uppercase(),
                                         style = PaperType.sectionLabel(look),
@@ -210,6 +211,10 @@ fun AllAppsScreen(
             }
         }
 
+        // During a search sections is the single flat ranked list, so
+        // targetSectionIndex resolves every A-Z strip letter to it and
+        // scrubbing the strip jumps to the top (best match) rather than
+        // to an unrelated letter position.
         LaunchedEffect(vm.scrollRequest, sections) {
             val request = vm.scrollRequest ?: return@LaunchedEffect
             if (sections.isEmpty()) return@LaunchedEffect
@@ -231,11 +236,15 @@ fun AllAppsScreen(
             vm.consumeScrollRequest(request.nonce)
         }
 
-        var previousQuery by rememberSaveable { mutableStateOf(vm.query) }
-        LaunchedEffect(vm.query) {
-            if (vm.query != previousQuery) {
-                previousQuery = vm.query
-                if (sections.isNotEmpty()) listState.scrollToItem(0, 0)
+        // After each query change the best match must be at the top. The
+        // tracker also retries when results were absent (no matches or
+        // still loading) and then appear, and when the query returns to
+        // a value scrolled to before via an empty-results state.
+        val queryScrollTracker = remember { QueryScrollTracker(vm.query) }
+        LaunchedEffect(vm.query, sections) {
+            if (queryScrollTracker.shouldScroll(vm.query, sections.isNotEmpty())) {
+                listState.scrollToItem(0, 0)
+                queryScrollTracker.markScrolled()
             }
         }
     }

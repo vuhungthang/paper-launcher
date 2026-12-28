@@ -177,6 +177,40 @@ class AppLoadReducerTest {
     }
 
     @Test
+    fun searchGroupingIsOneFlatRankedListThroughReducerAndCachedResolve() {
+        val labels = listOf(
+            "X", "X Pro", "Xender", "XX", "Xylophone", "Pro X", "Box", "Dex",
+            "Firefox", "Max", "Pixel", "Text",
+        )
+        val apps = labels.mapIndexed { index, label -> app("p$index", label) }
+        val state = AppLoadReducer.reduce(input(apps, initialized = true, query = "x"))
+        // Reducer grouping (the cached computed grouping) is flat ranked.
+        assertEquals(1, state.grouping.sections.size)
+        assertEquals(labels, state.grouping.sections.flatMap { it.apps }.map { it.label })
+        assertEquals(setOf(0), state.grouping.headerIndices)
+        // Full grouping keeps today's alphabetical letter groups.
+        assertEquals(
+            listOf('B', 'D', 'F', 'M', 'P', 'T', 'X'),
+            state.fullGrouping.sections.map { it.letter },
+        )
+        val sorted = AppAlphabet.sortPrepared(apps)
+        assertEquals(
+            state.grouping,
+            AllAppsGrouping.resolve(
+                apps = sorted,
+                query = "x",
+                fullGrouping = state.fullGrouping,
+                computedQuery = "x",
+                computedGrouping = state.grouping,
+            ),
+        )
+        assertEquals(
+            state.grouping,
+            AllAppsGrouping.resolve(apps = sorted, query = "x", fullGrouping = state.fullGrouping),
+        )
+    }
+
+    @Test
     fun selectedLetterFallsBackWhenAlphabetChanges() {
         val apps = listOf(app("pkg.3m", "3M"), app("pkg.a", "Alpha"))
         val fallback = AppLoadReducer.reduce(input(apps, selectedLetter = '?'))

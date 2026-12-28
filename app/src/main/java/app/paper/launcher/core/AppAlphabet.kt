@@ -28,7 +28,7 @@ object AppAlphabet {
 
     fun sortPrepared(apps: List<AppEntry>): List<AppEntry> = apps.sortedWith(comparePrepared())
 
-    private fun comparePrepared(): Comparator<AppEntry> = Comparator { left, right ->
+    internal fun comparePrepared(): Comparator<AppEntry> = Comparator { left, right ->
         var result = groupRank(left.baseLetter).compareTo(groupRank(right.baseLetter))
         if (result != 0) return@Comparator result
         result = left.sortKey.compareTo(right.sortKey)

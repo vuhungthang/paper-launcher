@@ -194,6 +194,126 @@ class AllAppsAndPickerSyncTest {
     }
 
     @Test
+    fun allAppsGroupingPutsExactXFirstTopToBottomDuringSearch() {
+        val apps = AppAlphabet.sortPrepared(
+            listOf(
+                app("pkg.x", "X"),
+                app("pkg.firefox", "Firefox"),
+                app("pkg.dropbox", "Dropbox"),
+                app("pkg.netflix", "Netflix"),
+                app("pkg.xbox", "Xbox"),
+                app("pkg.maps", "Google Maps"),
+            ),
+        )
+        val grouping = AllAppsGrouping.build(apps, "x")
+        assertEquals(
+            listOf("X", "Xbox", "Dropbox", "Firefox", "Netflix"),
+            grouping.sections.flatMap { it.apps }.map { it.label },
+        )
+        // Non-empty query: one flat ranked section, no letter groups.
+        assertEquals(1, grouping.sections.size)
+        assertEquals(setOf(0), grouping.headerIndices)
+        // Empty query grouping is unchanged alphabetical A-Z.
+        val blank = AllAppsGrouping.build(apps, "")
+        assertEquals(
+            listOf("Dropbox", "Firefox", "Google Maps", "Netflix", "X", "Xbox"),
+            blank.sections.flatMap { it.apps }.map { it.label },
+        )
+    }
+
+    @Test
+    fun allAppsGroupingKeepsRankedOrderWhenALetterRepeatsAcrossTiers() {
+        val apps = AppAlphabet.sortPrepared(
+            listOf(
+                app("pkg.maps", "Maps"),
+                app("pkg.googleMaps", "Google Maps"),
+                app("pkg.format", "Format"),
+                app("pkg.mysmart", "Mysmart"),
+            ),
+        )
+        val grouping = AllAppsGrouping.build(apps, "ma")
+        // Maps (prefix), Google Maps (later word), then Format/Mysmart
+        // (contains) in alphabetical order, in one flat section.
+        assertEquals(
+            listOf("Maps", "Google Maps", "Format", "Mysmart"),
+            grouping.sections.flatMap { it.apps }.map { it.label },
+        )
+        assertEquals(1, grouping.sections.size)
+    }
+
+    @Test
+    fun allAppsGroupingProbe1ThroughBuildAndCachedResolve() {
+        val labels = listOf(
+            "X", "X Pro", "Xender", "XX", "Xylophone", "Pro X", "Box", "Dex",
+            "Firefox", "Max", "Pixel", "Text",
+        )
+        val apps = AppAlphabet.sortPrepared(labels.mapIndexed { index, label -> app("p$index", label) })
+        val expected = labels
+        val built = AllAppsGrouping.build(apps, "x")
+        assertEquals(expected, built.sections.flatMap { it.apps }.map { it.label })
+        assertEquals(1, built.sections.size)
+        assertEquals(setOf(0), built.headerIndices)
+
+        val full = AllAppsGrouping.build(apps, "")
+        val cached = AllAppsGrouping.resolve(
+            apps = apps,
+            query = "x",
+            fullGrouping = full,
+            computedQuery = "x",
+            computedGrouping = built,
+        )
+        assertEquals(expected, cached.sections.flatMap { it.apps }.map { it.label })
+        assertEquals(built, cached)
+    }
+
+    @Test
+    fun allAppsGroupingEmptyAndWhitespaceQueriesKeepGroupedList() {
+        val labels = listOf(
+            "X", "X Pro", "Xender", "XX", "Xylophone", "Pro X", "Box", "Dex",
+            "Firefox", "Max", "Pixel", "Text",
+        )
+        val apps = AppAlphabet.sortPrepared(labels.mapIndexed { index, label -> app("p$index", label) })
+        val expectedFlat = listOf(
+            "Box", "Dex", "Firefox", "Max", "Pixel", "Pro X", "Text",
+            "X", "X Pro", "Xender", "XX", "Xylophone",
+        )
+        for (query in listOf("", "   ", "\t\n")) {
+            val grouping = AllAppsGrouping.build(apps, query)
+            assertEquals("query=${query.escape()}", expectedFlat, grouping.sections.flatMap { it.apps }.map { it.label })
+            assertEquals(
+                "query=${query.escape()}",
+                listOf('B', 'D', 'F', 'M', 'P', 'T', 'X'),
+                grouping.sections.map { it.letter },
+            )
+        }
+    }
+
+    private fun String.escape(): String = replace("\t", "\\t").replace("\n", "\\n")
+
+    @Test
+    fun pickerCandidatesAreRankedBestFirstForQuery() {
+        val apps = AppAlphabet.sortPrepared(
+            listOf(
+                app("pkg.x", "X"),
+                app("pkg.firefox", "Firefox"),
+                app("pkg.dropbox", "Dropbox"),
+                app("pkg.xbox", "Xbox"),
+            ),
+        )
+        assertEquals(
+            listOf("X", "Xbox", "Dropbox", "Firefox"),
+            AppSearch.pickerCandidates(apps, emptySet(), excludeFavorites = false, query = "x")
+                .map { it.label },
+        )
+        // Blank picker query keeps the original alphabetical order.
+        assertEquals(
+            listOf("Dropbox", "Firefox", "X", "Xbox"),
+            AppSearch.pickerCandidates(apps, emptySet(), excludeFavorites = false, query = "")
+                .map { it.label },
+        )
+    }
+
+    @Test
     fun liveValidLetterSelectionIsNotOverwrittenByALoad() {
         val alphabet = listOf('#') + ('A'..'Z')
         // A load started with snapshot 'A'; a live scrub selected 'M', still valid.
