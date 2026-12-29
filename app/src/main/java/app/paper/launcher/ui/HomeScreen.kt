@@ -95,8 +95,8 @@ fun HomeScreen(
         )
         val marginalia = HomeModePolicy.showsMarginalia(vm.homeMode)
         val visibleFavorites = HomeModePolicy.visibleFavorites(vm.homeMode, vm.visibleFavorites)
-        val marginaliaQuote = remember(now.toLocalDate(), vm.customQuotes) {
-            MarginaliaSelection.forDate(now.toLocalDate(), vm.customQuotes)
+        val marginaliaQuote = remember(now.toLocalDate(), vm.customQuotes, vm.quoteOffset) {
+            MarginaliaSelection.forDate(now.toLocalDate(), vm.customQuotes, offset = vm.quoteOffset)
         }
         val defaultHeader = LetteringPolicy.usesDefaultHeader(vm.clockStyle, vm.calendarStyle, lettering)
         val dispatchHeaderAction: (Boolean, Long) -> Unit = remember(vm) {

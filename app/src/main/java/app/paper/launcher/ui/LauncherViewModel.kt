@@ -53,9 +53,11 @@ import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.HeaderTapGuard
 import app.paper.launcher.core.HomeMode
 import app.paper.launcher.core.LetteringStyle
+import app.paper.launcher.core.MarginaliaOffsetPolicy
 import app.paper.launcher.core.MarginaliaQuote
 import app.paper.launcher.core.MarginaliaQuoteCodec
 import app.paper.launcher.core.MarginaliaQuotes
+import app.paper.launcher.core.MarginaliaSelection
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.OrderedQueryGate
 import app.paper.launcher.core.PendingRoleRequestResult
@@ -105,6 +107,7 @@ private data class StartupInfo(
     val lettering: LetteringStyle,
     val homeMode: HomeMode,
     val customQuotes: List<MarginaliaQuote>,
+    val quoteOffset: Long,
     val mainUserSerial: Long,
     val animatorScale: Float,
     val chooseHomeSettingsHint: Boolean,
@@ -133,6 +136,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var homeMode by mutableStateOf(HomeMode.DEFAULT)
         private set
     var customQuotes by mutableStateOf<List<MarginaliaQuote>>(emptyList())
+        private set
+    var quoteOffset by mutableLongStateOf(0L)
         private set
     var activityResumed by mutableStateOf(false)
         private set
@@ -211,6 +216,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var letteringChosen = false
     private var homeModeChosen = false
     private var customQuotesChosen = false
+    private var quoteOffsetChosen = false
     private var settledCheckJob: Job? = null
     private var lastFullCheckElapsedRealtimeMs: Long? = null
     private var fullGrouping: AppListGrouping = AppListGrouping.EMPTY
@@ -321,6 +327,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val storedCustomQuotes = runCatching {
                 MarginaliaQuoteCodec.decode(prefs.getString(KEY_CUSTOM_QUOTES, null))
             }.getOrDefault(emptyList())
+            // A wrong-type stored value (e.g. an Int under this key) makes getString
+            // throw ClassCastException; that, like any bad value, safely means 0.
+            val storedMarginaliaOffset = MarginaliaOffsetPolicy.parseStored(
+                try {
+                    prefs.getString(KEY_MARGINALIA_OFFSET, null)
+                } catch (_: ClassCastException) {
+                    null
+                } catch (_: Throwable) {
+                    null
+                }
+            )
             val serial = repo.mainUserSerial()
             val scale = runCatching {
                 Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
@@ -328,7 +345,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val chooseHint = runCatching { prefs.getBoolean(KEY_CHOOSE_HOME_SETTINGS, false) }.getOrDefault(false)
             StartupInfo(
                 storedStyle, storedClock, storedCalendar, storedLettering,
-                storedHomeMode, storedCustomQuotes, serial, scale, chooseHint,
+                storedHomeMode, storedCustomQuotes, storedMarginaliaOffset, serial, scale, chooseHint,
             )
         }
         if (!styleChosen) {
@@ -354,6 +371,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (!customQuotesChosen) {
             val resolved = StoredChoicePolicy.resolve(customQuotes, startup.customQuotes, customQuotesChosen)
             if (customQuotes != resolved) customQuotes = resolved
+        }
+        if (!quoteOffsetChosen) {
+            val resolved = StoredChoicePolicy.resolve(quoteOffset, startup.quoteOffset, quoteOffsetChosen)
+            if (quoteOffset != resolved) quoteOffset = resolved
         }
         if (mainUserSerial != startup.mainUserSerial) mainUserSerial = startup.mainUserSerial
         val motionReduced = Motion.effectiveDuration(startup.animatorScale) == 0
@@ -968,6 +989,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         persistSetting(KEY_CUSTOM_QUOTES, MarginaliaQuoteCodec.encode(newList))
     }
 
+    /** Size of the pool the home quote is drawn from right now. */
+    val activeMarginaliaPoolSize: Int
+        get() = MarginaliaSelection.activePoolSize(customQuotes)
+
+    /** False for a single-quote pool, where "Next quote" would go nowhere. */
+    val canAdvanceMarginaliaQuote: Boolean
+        get() = MarginaliaOffsetPolicy.canAdvance(activeMarginaliaPoolSize)
+
+    /**
+     * Advances the displayed quote by one within the active pool (custom quotes
+     * when any exist, otherwise the built-ins), wrapping at the pool end. The new
+     * offset is normalized into the pool, so it stays bounded after any number of
+     * taps, and it is persisted as a String like every other setting.
+     */
+    fun nextMarginaliaQuote() {
+        val poolSize = activeMarginaliaPoolSize
+        if (!MarginaliaOffsetPolicy.canAdvance(poolSize)) return
+        quoteOffsetChosen = true
+        val nextOffset = MarginaliaOffsetPolicy.next(quoteOffset, poolSize)
+        if (quoteOffset != nextOffset) quoteOffset = nextOffset
+        persistSetting(KEY_MARGINALIA_OFFSET, nextOffset.toString())
+    }
+
     private fun persistSetting(key: String, value: Any) {
         settingsBuffer.put(key, value)
         startSettingsWriterIfNeeded()
@@ -1422,6 +1466,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         const val KEY_LETTERING = "lettering"
         const val KEY_HOME_MODE = "home_mode"
         const val KEY_CUSTOM_QUOTES = "custom_quotes"
+        const val KEY_MARGINALIA_OFFSET = "marginalia_quote_offset"
         const val KEY_CHOOSE_HOME_SETTINGS = "choose_home_settings"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
     }

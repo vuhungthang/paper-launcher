@@ -6,6 +6,7 @@ import app.paper.launcher.core.LetteringPolicy
 import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.MarginaliaLayoutPolicy
+import app.paper.launcher.core.MarginaliaOffsetPolicy
 import app.paper.launcher.core.MarginaliaPaperLettering
 import app.paper.launcher.core.MarginaliaQuote
 import app.paper.launcher.core.MarginaliaQuoteCodec
@@ -18,6 +19,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -782,5 +784,442 @@ class MarginaliaBuiltInFitTest {
                 failures.joinToString("\n"),
             failures.isEmpty(),
         )
+    }
+}
+
+class MarginaliaOffsetTest {
+    @Test
+    fun storedOffsetParsesSafelyAndBadValuesFallBackToZero() {
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored(null))
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored(""))
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored("   "))
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored("garbage"))
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored("12x"))
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored("1.5"))
+        assertEquals(0L, MarginaliaOffsetPolicy.parseStored("99999999999999999999999"))
+        assertEquals(7L, MarginaliaOffsetPolicy.parseStored(" 7 "))
+        assertEquals(4L, MarginaliaOffsetPolicy.parseStored("+4"))
+        assertEquals(-3L, MarginaliaOffsetPolicy.parseStored("-3"))
+        // Persistence round-trip: encode normalizes, parse restores the same offset.
+        assertEquals("5", MarginaliaOffsetPolicy.encodeStored(92L, 87))
+        assertEquals(5L, MarginaliaOffsetPolicy.parseStored(MarginaliaOffsetPolicy.encodeStored(92L, 87)))
+        assertEquals(0L, MarginaliaOffsetPolicy.normalize(0L, 0))
+        assertEquals(0L, MarginaliaOffsetPolicy.normalize(5L, 1))
+    }
+
+    @Test
+    fun nextQuoteAdvancesByOneAndWrapsAtPoolEnd() {
+        assertEquals(1L, MarginaliaOffsetPolicy.next(0L, 87))
+        assertEquals(2L, MarginaliaOffsetPolicy.next(1L, 87))
+        assertEquals(0L, MarginaliaOffsetPolicy.next(86L, 87))
+        // Un-normalized current values are reduced first, never carried upward.
+        assertEquals(1L, MarginaliaOffsetPolicy.next(87L, 87))
+        assertEquals(0L, MarginaliaOffsetPolicy.next(-1L, 87))
+        assertEquals(2L, MarginaliaOffsetPolicy.next(MarginaliaOffsetPolicy.next(174L, 87), 87))
+        // A full cycle of taps returns to the start, and 10,000 taps stay bounded.
+        var offset = 0L
+        repeat(87) { offset = MarginaliaOffsetPolicy.next(offset, 87) }
+        assertEquals(0L, offset)
+        repeat(10_000) { offset = MarginaliaOffsetPolicy.next(offset, 87) }
+        assertEquals(10_000L % 87, offset)
+        assertTrue(offset in 0 until 87)
+    }
+
+    @Test
+    fun singleQuotePoolCannotAdvanceAndStaysClean() {
+        assertFalse(MarginaliaOffsetPolicy.canAdvance(1))
+        assertFalse(MarginaliaOffsetPolicy.canAdvance(0))
+        assertTrue(MarginaliaOffsetPolicy.canAdvance(2))
+        assertEquals(0L, MarginaliaOffsetPolicy.next(0L, 1))
+        assertEquals(0L, MarginaliaOffsetPolicy.next(41L, 1))
+        val only = MarginaliaQuote("The only passage.")
+        for (day in listOf(0L, 1L, 20_000L, -5L)) {
+            assertEquals(only, MarginaliaSelection.forEpochDay(day, listOf(only), offset = 9L))
+        }
+    }
+
+    @Test
+    fun offsetShiftsSelectionAndStillAdvancesAtMidnight() {
+        val builtIn = MarginaliaQuotes.BUILT_IN
+        assertEquals(builtIn[1], MarginaliaSelection.forEpochDay(0L, emptyList(), offset = 1L))
+        assertEquals(builtIn[0], MarginaliaSelection.forEpochDay(0L, emptyList(), offset = 87L))
+        assertEquals(builtIn.last(), MarginaliaSelection.forEpochDay(0L, emptyList(), offset = -1L))
+        // Midnight rollover with a non-zero offset still advances by exactly one.
+        val customs = listOf(
+            MarginaliaQuote("First.", "A"),
+            MarginaliaQuote("Second.", "B"),
+            MarginaliaQuote("Third.", "C"),
+        )
+        val newYearsEve = LocalDate.of(2026, 12, 31)
+        val newYearsDay = LocalDate.of(2027, 1, 1)
+        assertEquals(
+            MarginaliaSelection.forDate(newYearsEve, customs, offset = 5L),
+            MarginaliaSelection.forDate(newYearsDay, customs, offset = 4L),
+        )
+        assertTrue(
+            MarginaliaSelection.forDate(newYearsEve, customs, offset = 5L) !=
+                MarginaliaSelection.forDate(newYearsDay, customs, offset = 5L),
+        )
+        // The same offset wraps by the active pool size (customs vs built-ins).
+        assertEquals(customs[0], MarginaliaSelection.forEpochDay(0L, customs, offset = 3L))
+        assertEquals(builtIn[3], MarginaliaSelection.forEpochDay(0L, emptyList(), offset = 3L))
+    }
+
+    @Test
+    fun offsetArithmeticCannotOverflowOnHostileValues() {
+        val builtIn = MarginaliaQuotes.BUILT_IN
+        val hugeIndex = MarginaliaOffsetPolicy.indexFor(0L, Long.MAX_VALUE, 87)
+        assertEquals(
+            builtIn[hugeIndex],
+            MarginaliaSelection.forEpochDay(0L, emptyList(), offset = Long.MAX_VALUE),
+        )
+        // epochDay + offset is never added raw: the sum of the reduced parts matches.
+        val reducedDay = Math.floorMod(Long.MAX_VALUE, 87L)
+        assertEquals(
+            MarginaliaSelection.forEpochDay(reducedDay + reducedDay, emptyList()),
+            MarginaliaSelection.forEpochDay(Long.MAX_VALUE, emptyList(), offset = Long.MAX_VALUE),
+        )
+        assertEquals(
+            0L,
+            MarginaliaOffsetPolicy.next(Long.MAX_VALUE, 1),
+        )
+        val afterHuge = MarginaliaOffsetPolicy.next(Long.MAX_VALUE, 87)
+        assertTrue(afterHuge in 0 until 87)
+    }
+
+    @Test
+    fun startupRaceKeepsTouchedOffsetOverStoredValue() {
+        // Mirrors the ViewModel wiring: a tap before the startup read lands wins.
+        assertEquals(
+            5L,
+            app.paper.launcher.core.StoredChoicePolicy.resolve(5L, 0L, true),
+        )
+        assertEquals(
+            7L,
+            app.paper.launcher.core.StoredChoicePolicy.resolve(0L, 7L, false),
+        )
+    }
+}
+
+class MarginaliaNoTruncationPolicyTest {
+    @Test
+    fun fontSizesStepDownInSmallStepsToReadableFloor() {
+        val sizes = MarginaliaLayoutPolicy.fontSizesDownTo(27f, MarginaliaLayoutPolicy.MIN_QUOTE_FONT_SP)
+        assertEquals(27f, sizes.first(), 0.001f)
+        assertEquals(MarginaliaLayoutPolicy.MIN_QUOTE_FONT_SP, sizes.last(), 0.001f)
+        assertEquals(13, sizes.size)
+        assertTrue(sizes.zipWithNext().all { (a, b) -> a > b && a - b <= 1.001f })
+        assertEquals(15f, MarginaliaLayoutPolicy.MIN_QUOTE_FONT_SP, 0.001f)
+        assertEquals(
+            listOf(24f, 23f, 22f),
+            MarginaliaLayoutPolicy.fontSizesDownTo(24f, 22f),
+        )
+    }
+
+    @Test
+    fun chosenSizePrefersNormalSizeThenStepsDownWithinPreferred() {
+        // Height grows linearly with size here: 8dp per sp.
+        val chosen = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 200f,
+            expandedHeightDp = 400f,
+        ) { size -> size * 8f }
+        // 27sp -> 216dp > 200; 25sp -> 200dp fits exactly, without expanding.
+        assertEquals(25f, chosen, 0.001f)
+        // A short quote keeps its normal size untouched.
+        val normal = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 200f,
+            expandedHeightDp = 400f,
+        ) { 120f }
+        assertEquals(27f, normal, 0.001f)
+    }
+
+    @Test
+    fun chosenSizeExpandsBelowBottomThirdBeforeGoingBelowReadableFloor() {
+        // Preferred allowance impossible even at the floor (15sp -> 120dp > 100dp),
+        // but the expanded allowance fits at 25sp while staying >= the floor.
+        val chosen = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 100f,
+            expandedHeightDp = 200f,
+        ) { size -> size * 8f }
+        assertEquals(25f, chosen, 0.001f)
+        assertTrue(chosen >= MarginaliaLayoutPolicy.MIN_QUOTE_FONT_SP)
+    }
+
+    @Test
+    fun emergencyFloorOnlyWhenQuoteCannotFitExpandedAtReadableSize() {
+        // At the readable floor the block is 300dp > 250dp expanded; the whole
+        // quote still shows by stepping to 12sp (240dp) instead of truncating.
+        val chosen = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 100f,
+            expandedHeightDp = 250f,
+        ) { size -> size * 20f }
+        assertEquals(12f, chosen, 0.001f)
+        assertTrue(chosen * 20f <= 250f)
+        // Nothing fits: the emergency floor is returned rather than truncating.
+        val floored = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 100f,
+            expandedHeightDp = 250f,
+        ) { size -> size * 100f }
+        assertEquals(MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP, floored, 0.001f)
+    }
+
+    @Test
+    fun expandedAllowanceKeepsBottomClearanceAndBeatsPreferred() {
+        // Standard Pixel screen (see existing bottom-third test).
+        val expanded = MarginaliaLayoutPolicy.expandedMaxBlockHeightDp(
+            headerBottomDp = 244.8f,
+            viewportHeightDp = 915.6f,
+            innerHeightDp = 646.8f,
+            compact = false,
+            bottomInsetDp = 24f,
+        )
+        val preferred = MarginaliaLayoutPolicy.maxBlockHeightDp(
+            headerBottomDp = 244.8f,
+            viewportHeightDp = 915.6f,
+            innerHeightDp = 646.8f,
+            compact = false,
+        )
+        assertTrue(expanded > preferred)
+        assertEquals(578.23f, expanded, 0.05f)
+        val expandedBottom = MarginaliaLayoutPolicy.blockBottomDp(244.8f, 646.8f, expanded)
+        // Expanded ceiling: viewport - nav inset - clearance.
+        assertTrue(expandedBottom <= 915.6f - 24f - MarginaliaLayoutPolicy.EXPANDED_BOTTOM_CLEARANCE_DP + 0.01f)
+
+        // Tall header (Clock + Calendar): preferred collapses, expanded still works.
+        val tallExpanded = MarginaliaLayoutPolicy.expandedMaxBlockHeightDp(
+            headerBottomDp = 400f,
+            viewportHeightDp = 915.6f,
+            innerHeightDp = 491.6f,
+            compact = false,
+            bottomInsetDp = 24f,
+        )
+        val tallPreferred = MarginaliaLayoutPolicy.maxBlockHeightDp(
+            headerBottomDp = 400f,
+            viewportHeightDp = 915.6f,
+            innerHeightDp = 491.6f,
+            compact = false,
+        )
+        assertTrue(tallExpanded > tallPreferred)
+        assertTrue(tallExpanded <= 491.6f)
+        assertTrue(
+            MarginaliaLayoutPolicy.blockBottomDp(400f, 491.6f, tallExpanded) <=
+                915.6f - 24f - MarginaliaLayoutPolicy.EXPANDED_BOTTOM_CLEARANCE_DP + 0.01f,
+        )
+    }
+}
+
+class MarginaliaNoTruncationFitTest {
+    private data class FitSpec(
+        val label: String,
+        val fileName: String,
+        val baseSizeSp: Float,
+        val lineHeightFactor: Float,
+    )
+
+    private fun bundledFont(fileName: String): File {
+        val candidates = listOf(
+            File("src/main/res/font/$fileName"),
+            File("app/src/main/res/font/$fileName"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("Bundled font not found for test: $fileName (searched $candidates)")
+    }
+
+    private fun paperSpec(style: LetteringStyle): FitSpec {
+        val fileName = when (style) {
+            LetteringStyle.PRINT -> "newsreader_400.ttf"
+            LetteringStyle.PATRICK -> "patrick_hand_regular.ttf"
+            LetteringStyle.DANCING -> "dancing_script_wght.ttf"
+            LetteringStyle.CAVEAT -> "caveat_wght.ttf"
+            LetteringStyle.REENIE -> "reenie_beanie.ttf"
+        }
+        if (style == LetteringStyle.PRINT) {
+            return FitSpec("NewsreaderPaper", fileName, 24f, 1.28f)
+        }
+        return FitSpec(
+            style.name,
+            fileName,
+            24f * LetteringPolicy.scale(style, LetteringRole.WORD),
+            LetteringPolicy.metrics(style).lineHeightFactor,
+        )
+    }
+
+    private data class Scenario(
+        val label: String,
+        val headerBottomDp: Float,
+        val viewportHeightDp: Float,
+        val innerHeightDp: Float,
+        val bottomInsetDp: Float,
+        val fontScale: Float,
+    )
+
+    @Test
+    fun everyBuiltInFitsWholeAtReadableSizeOnStandardAndTall200PercentScreens() {
+        val monoSpec = FitSpec("NewsreaderMono", "newsreader_400.ttf", 27f, 1.28f)
+        val paperSpecs = LetteringStyle.entries.associateWith { paperSpec(it) }
+        val fonts = HashMap<String, TtfAdvances>()
+        for (spec in listOf(monoSpec) + paperSpecs.values) {
+            fonts.putIfAbsent(spec.label, TtfAdvances(bundledFont(spec.fileName)))
+        }
+        val italicFont = TtfAdvances(bundledFont("newsreader_italic_400.ttf"))
+        val availableWidthDp = 315.4f
+        val scenarios = listOf(
+            Scenario("standard-100%", 244.8f, 915.6f, 646.8f, 24f, 1f),
+            Scenario("tall-header-200%", 400f, 915.6f, 491.6f, 24f, 2f),
+        )
+        val failures = ArrayList<String>()
+        for (scenario in scenarios) {
+            val preferred = MarginaliaLayoutPolicy.maxBlockHeightDp(
+                headerBottomDp = scenario.headerBottomDp,
+                viewportHeightDp = scenario.viewportHeightDp,
+                innerHeightDp = scenario.innerHeightDp,
+                compact = false,
+            )
+            val expanded = MarginaliaLayoutPolicy.expandedMaxBlockHeightDp(
+                headerBottomDp = scenario.headerBottomDp,
+                viewportHeightDp = scenario.viewportHeightDp,
+                innerHeightDp = scenario.innerHeightDp,
+                compact = false,
+                bottomInsetDp = scenario.bottomInsetDp,
+            )
+            fun heightAt(
+                font: TtfAdvances,
+                spec: FitSpec,
+                quote: MarginaliaQuote,
+                sizeSp: Float,
+            ): Float {
+                val effective = sizeSp * scenario.fontScale
+                val lines = font.wrapLines(quote.text, effective, availableWidthDp)
+                var height = lines * effective * spec.lineHeightFactor
+                quote.attribution?.let { attribution ->
+                    val attributionLines = italicFont.wrapLines(
+                        attribution,
+                        16f * scenario.fontScale,
+                        availableWidthDp,
+                    )
+                    height += attributionLines *
+                        (16f * 1.14f - 0.02f) * scenario.fontScale + 14f
+                }
+                return height
+            }
+            val quotes = MarginaliaQuotes.BUILT_IN +
+                MarginaliaQuote(
+                    "Thỉnh thoảng tắm mình trong dòng sông trong trẻo của tuổi thơ sẽ giúp bạn gột rửa " +
+                        "những bụi bặm của thế giới người lớn một cách diệu kỳ. " +
+                        "Có hai con mèo ngồi bên cửa sổ. Một con ngồi yên, một con đổi chỗ.",
+                    "Nguyễn Nhật Ánh",
+                ) +
+                MarginaliaQuote(
+                    "A considerably longer custom passage that a person might save for themselves, " +
+                        "written over several lines of thought about attention, patience and the " +
+                        "quiet work of paying attention to one thing at a time until it is done.",
+                    "A Custom Author With A Fairly Long Name",
+                ) +
+                // ~500-character custom quote: may need the emergency step-down,
+                // but must still fit whole inside the expanded allowance.
+                MarginaliaQuote(
+                    "Attention is the rarest and purest form of generosity. ".repeat(9).trim(),
+                    "Long Custom",
+                )
+            for (quote in quotes) {
+                val contexts = ArrayList<Pair<String, FitSpec>>()
+                contexts += "Mono" to monoSpec
+                for (chosen in LetteringStyle.entries) {
+                    val resolved = MarginaliaPaperLettering.forQuote(chosen, quote.text)
+                    contexts += "Paper($chosen->$resolved)" to paperSpecs.getValue(resolved)
+                }
+                for ((context, spec) in contexts) {
+                    val font = fonts.getValue(spec.label)
+                    val chosenSize = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+                        baseSp = spec.baseSizeSp,
+                        preferredHeightDp = preferred,
+                        expandedHeightDp = expanded,
+                    ) { size -> heightAt(font, spec, quote, size) }
+                    val fittedHeight = heightAt(font, spec, quote, chosenSize)
+                    // Built-ins (<=140 chars) must stay at/above the readable floor;
+                    // longer customs may use the emergency step-down, provided the
+                    // fitted-height check below still proves nothing is truncated.
+                    val allowEmergency = quote.text.length > 170
+                    if (!allowEmergency && chosenSize < MarginaliaLayoutPolicy.MIN_QUOTE_FONT_SP) {
+                        failures += "${spec.label} [${scenario.label}/$context]: stepped to " +
+                            "${chosenSize}sp below readable floor for \"${quote.text}\""
+                    }
+                    if (fittedHeight > expanded + 0.01f) {
+                        failures += "${spec.label} [${scenario.label}/$context]: height " +
+                            "${fittedHeight}dp exceeds expanded ${expanded}dp " +
+                            "at ${chosenSize}sp for \"${quote.text}\""
+                    }
+                }
+            }
+        }
+        assertTrue(
+            "Quotes that cannot fit whole at a readable size:\n" + failures.joinToString("\n"),
+            failures.isEmpty(),
+        )
+    }
+}
+
+class MarginaliaSourcePolicyTest {
+    private fun projectFile(relative: String): File {
+        val candidates = listOf(
+            File(relative),
+            File("app/$relative"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("Project file not found: $relative (searched $candidates)")
+    }
+
+    private fun sourceOf(simpleName: String): String = projectFile(
+        "src/main/java/app/paper/launcher/ui/$simpleName"
+    ).readText()
+
+    @Test
+    fun homeQuoteNeverEllipsisesOrCapsLines() {
+        val screen = sourceOf("MarginaliaScreen.kt")
+        assertFalse(screen.contains("TextOverflow.Ellipsis"))
+        assertFalse(screen.contains("maxLines"))
+        assertTrue(screen.contains("TextOverflow.Visible"))
+        assertTrue(screen.contains("chosenQuoteFontSizeSp"))
+        assertTrue(screen.contains("rememberTextMeasurer"))
+        assertTrue(screen.contains("expandedMaxBlockHeightDp"))
+    }
+
+    @Test
+    fun settingsListShowsFullCustomQuotesAndNextQuoteAction() {
+        val overlays = sourceOf("Overlays.kt")
+        val editorStart = overlays.indexOf("private fun MarginaliaQuotesEditor")
+        val editorEnd = overlays.indexOf("private fun QuoteTextField")
+        assertTrue(editorStart >= 0 && editorEnd > editorStart)
+        val editor = overlays.substring(editorStart, editorEnd)
+        assertFalse(editor.contains("TextOverflow.Ellipsis"))
+        assertFalse(editor.contains("maxLines = 3"))
+        assertTrue(editor.contains("\"Next quote\""))
+        assertTrue(editor.contains("canAdvanceMarginaliaQuote"))
+        assertTrue(editor.contains("nextMarginaliaQuote"))
+        // The home screen itself stays completely clean of the button, but keys
+        // its remembered quote on the offset so a tap updates it immediately.
+        assertFalse(sourceOf("HomeScreen.kt").contains("Next quote"))
+        assertTrue(sourceOf("HomeScreen.kt").contains("vm.quoteOffset"))
+        assertFalse(sourceOf("MarginaliaScreen.kt").contains("Next quote"))
+    }
+
+    @Test
+    fun offsetIsPersistedAsStringWithStartupRaceProtection() {
+        val viewModel = sourceOf("LauncherViewModel.kt")
+        assertTrue(viewModel.contains("KEY_MARGINALIA_OFFSET = \"marginalia_quote_offset\""))
+        assertTrue(viewModel.contains("persistSetting(KEY_MARGINALIA_OFFSET, nextOffset.toString())"))
+        assertTrue(
+            viewModel.contains(
+                "StoredChoicePolicy.resolve(quoteOffset, startup.quoteOffset, quoteOffsetChosen)"
+            )
+        )
+        assertTrue(viewModel.contains("MarginaliaOffsetPolicy.parseStored"))
+        assertTrue(viewModel.contains("catch (_: ClassCastException)"))
+        assertTrue(viewModel.contains("const val PREFS_NAME = \"paper\""))
     }
 }

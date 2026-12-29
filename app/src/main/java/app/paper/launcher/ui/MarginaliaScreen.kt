@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
@@ -27,8 +29,10 @@ import app.paper.launcher.core.MarginaliaQuotes
 
 /**
  * The daily quote, left-aligned slightly below the optical centre with the bottom
- * third left empty. No quotation marks, shuffle or flourishes. Long quotes are
- * capped in height above the bottom third and ellipsised rather than overflowing.
+ * third left empty. No quotation marks, shuffle or flourishes. The whole quote
+ * always shows: it is measured at descending sizes and only stepped down (and,
+ * if needed, allowed into the space below the bottom third) until it fits —
+ * never ellipsised or cut off.
  */
 @Composable
 fun MarginaliaContent(
@@ -51,46 +55,85 @@ fun MarginaliaContent(
         // the bottom-third ceiling so header + spacers + block always ends above it.
         val innerHeightDp = (maxHeight.value - bottomInset.value).coerceAtLeast(0f)
         val headerBottomDp = (viewportHeightDp - maxHeight.value).coerceAtLeast(0f)
-        val quoteMaxHeight = MarginaliaLayoutPolicy.maxBlockHeightDp(
+        val preferredMaxHeightDp = MarginaliaLayoutPolicy.maxBlockHeightDp(
             headerBottomDp = headerBottomDp,
             viewportHeightDp = viewportHeightDp,
             innerHeightDp = innerHeightDp,
             compact = compact,
-        ).dp.coerceAtLeast(0.dp)
-        val quoteStyle = marginaliaQuoteStyle(look, lettering, quote.text, compact)
+        )
+        val expandedMaxHeightDp = MarginaliaLayoutPolicy.expandedMaxBlockHeightDp(
+            headerBottomDp = headerBottomDp,
+            viewportHeightDp = viewportHeightDp,
+            innerHeightDp = innerHeightDp,
+            compact = compact,
+            bottomInsetDp = bottomInset.value,
+        )
+        val baseQuoteStyle = marginaliaQuoteStyle(look, lettering, quote.text, compact)
         val attributionStyle = marginaliaAttributionStyle(look, compact)
         val attribution = MarginaliaQuotes.attributionForDisplay(quote)
-        val quoteLineHeightDp = with(density) {
-            val line = if (quoteStyle.lineHeight.isSpecified) quoteStyle.lineHeight
-            else quoteStyle.fontSize * 1.3f
-            line.toPx().toDp().value
+        val availableWidthDp = (maxWidth - startPad - endPad).value.coerceAtLeast(0f)
+        val widthPx = with(density) { availableWidthDp.dp.roundToPx() }.coerceAtLeast(1)
+        val textMeasurer = rememberTextMeasurer()
+        val baseSizeSp = if (baseQuoteStyle.fontSize.isSpecified) {
+            baseQuoteStyle.fontSize.value
+        } else {
+            24f
         }
-        val attributionReservedDp = if (attribution == null) {
+        val lineHeightFactor = if (
+            baseQuoteStyle.fontSize.isSpecified &&
+            baseQuoteStyle.lineHeight.isSpecified &&
+            baseQuoteStyle.fontSize.value > 0f
+        ) {
+            (baseQuoteStyle.lineHeight.value / baseQuoteStyle.fontSize.value).coerceAtLeast(0.1f)
+        } else {
+            1.28f
+        }
+        fun quoteStyleAt(sizeSp: Float): TextStyle = baseQuoteStyle.copy(
+            fontSize = sizeSp.sp,
+            lineHeight = (sizeSp * lineHeightFactor).sp,
+        )
+        val attributionHeightDp = if (attribution == null) {
             0f
         } else {
-            with(density) {
-                val line = if (attributionStyle.lineHeight.isSpecified) attributionStyle.lineHeight
-                else attributionStyle.fontSize * 1.3f
-                line.toPx().toDp().value
-            } + 14f
+            val measured = textMeasurer.measure(
+                text = attribution,
+                style = attributionStyle,
+                constraints = Constraints(maxWidth = widthPx),
+            )
+            with(density) { measured.size.height.toDp().value } + 14f
         }
-        val quoteMaxLines = MarginaliaLayoutPolicy.quoteMaxLines(
-            availableHeightDp = quoteMaxHeight.value,
-            quoteLineHeightDp = quoteLineHeightDp,
-            attributionReservedDp = attributionReservedDp,
+        fun blockHeightAt(sizeSp: Float): Float {
+            val measured = textMeasurer.measure(
+                text = quote.text,
+                style = quoteStyleAt(sizeSp),
+                constraints = Constraints(maxWidth = widthPx),
+            )
+            return with(density) { measured.size.height.toDp().value } + attributionHeightDp
+        }
+        // Step down (then expand below the bottom third) until the measured block
+        // fits; the chosen size is the largest that fits, so ordinary quotes keep
+        // their normal quiet size and placement.
+        val chosenSizeSp = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = baseSizeSp,
+            preferredHeightDp = preferredMaxHeightDp,
+            expandedHeightDp = expandedMaxHeightDp,
+            heightAtSizeSp = { sizeSp -> blockHeightAt(sizeSp) },
         )
+        val chosenHeightDp = blockHeightAt(chosenSizeSp)
+        val blockMaxHeight = (
+            if (chosenHeightDp <= expandedMaxHeightDp) expandedMaxHeightDp else innerHeightDp
+            ).dp.coerceAtLeast(0.dp)
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(start = startPad, end = endPad, bottom = bottomInset),
         ) {
             Spacer(Modifier.weight(MarginaliaLayoutPolicy.TOP_SPACER_WEIGHT))
-            Column(Modifier.heightIn(max = quoteMaxHeight)) {
+            Column(Modifier.heightIn(max = blockMaxHeight)) {
                 BasicText(
                     text = quote.text,
-                    style = quoteStyle,
-                    maxLines = quoteMaxLines,
-                    overflow = TextOverflow.Ellipsis,
+                    style = quoteStyleAt(chosenSizeSp),
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 attribution?.let {
@@ -98,8 +141,7 @@ fun MarginaliaContent(
                     BasicText(
                         text = it,
                         style = attributionStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Visible,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

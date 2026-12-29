@@ -211,19 +211,78 @@ object MarginaliaQuotes {
     )
 }
 
+/**
+ * The persisted "Next quote" offset, stored as a decimal String.
+ *
+ * The displayed index is `floorMod(epochDay + offset, poolSize)`, computed in
+ * separately reduced parts so a hostile or huge stored offset can never overflow
+ * `epochDay + offset`. [next] normalizes into `0 until poolSize`, so repeated taps
+ * stay bounded forever. Bad, missing, blank or overflowing stored values fall back
+ * safely to 0 (the plain daily quote).
+ */
+object MarginaliaOffsetPolicy {
+    fun parseStored(value: String?): Long {
+        val trimmed = value?.trim().orEmpty()
+        if (trimmed.isEmpty()) return 0L
+        return trimmed.toLongOrNull() ?: 0L
+    }
+
+    fun encodeStored(offset: Long, poolSize: Int): String = normalize(offset, poolSize).toString()
+
+    /** Offset reduced into `0 until poolSize` (0 for an empty/singleton pool). */
+    fun normalize(offset: Long, poolSize: Int): Long =
+        if (poolSize <= 0) 0L else Math.floorMod(offset, poolSize.toLong())
+
+    fun canAdvance(poolSize: Int): Boolean = poolSize > 1
+
+    /** The offset after one "Next quote" tap: +1, wrapping cleanly at the pool end. */
+    fun next(currentOffset: Long, poolSize: Int): Long {
+        if (poolSize <= 1) return 0L
+        val normalized = normalize(currentOffset, poolSize)
+        return if (normalized + 1L >= poolSize.toLong()) 0L else normalized + 1L
+    }
+
+    /**
+     * Index for [epochDay] plus [offset] without ever adding them raw: each part is
+     * reduced mod the pool first, so even `Long.MAX_VALUE` offsets resolve safely.
+     */
+    fun indexFor(epochDay: Long, offset: Long, poolSize: Int): Int {
+        if (poolSize <= 0) return 0
+        val pool = poolSize.toLong()
+        val dayPart = Math.floorMod(epochDay, pool)
+        val offsetPart = Math.floorMod(offset, pool)
+        return Math.floorMod(dayPart + offsetPart, pool).toInt()
+    }
+}
+
 object MarginaliaSelection {
+    /** The active pool: custom quotes when any exist, otherwise the built-ins. */
+    fun activePool(
+        customQuotes: List<MarginaliaQuote>,
+        builtIn: List<MarginaliaQuote> = MarginaliaQuotes.BUILT_IN,
+    ): List<MarginaliaQuote> = customQuotes.ifEmpty { builtIn }
+
+    fun activePoolSize(
+        customQuotes: List<MarginaliaQuote>,
+        builtIn: List<MarginaliaQuote> = MarginaliaQuotes.BUILT_IN,
+    ): Int = activePool(customQuotes, builtIn).size
+
     /**
      * Deterministic daily choice: custom quotes rotate by epoch day when any exist
      * (a single custom quote therefore shows immediately), otherwise the built-ins.
+     * [offset] is the persisted "Next quote" offset; the index is
+     * `floorMod(epochDay + offset, poolSize)`, so the quote still advances by one at
+     * local midnight with a non-zero offset.
      */
     fun forEpochDay(
         epochDay: Long,
         customQuotes: List<MarginaliaQuote>,
         builtIn: List<MarginaliaQuote> = MarginaliaQuotes.BUILT_IN,
+        offset: Long = 0L,
     ): MarginaliaQuote {
-        val pool = customQuotes.ifEmpty { builtIn }
+        val pool = activePool(customQuotes, builtIn)
         require(pool.isNotEmpty()) { "Marginalia quote pool must not be empty" }
-        val index = Math.floorMod(epochDay, pool.size.toLong()).toInt()
+        val index = MarginaliaOffsetPolicy.indexFor(epochDay, offset, pool.size)
         return pool[index]
     }
 
@@ -231,17 +290,42 @@ object MarginaliaSelection {
         date: LocalDate,
         customQuotes: List<MarginaliaQuote>,
         builtIn: List<MarginaliaQuote> = MarginaliaQuotes.BUILT_IN,
-    ): MarginaliaQuote = forEpochDay(date.toEpochDay(), customQuotes, builtIn)
+        offset: Long = 0L,
+    ): MarginaliaQuote = forEpochDay(date.toEpochDay(), customQuotes, builtIn, offset)
 
     fun forDateTime(
         dateTime: ZonedDateTime,
         customQuotes: List<MarginaliaQuote>,
         builtIn: List<MarginaliaQuote> = MarginaliaQuotes.BUILT_IN,
-    ): MarginaliaQuote = forDate(dateTime.toLocalDate(), customQuotes, builtIn)
+        offset: Long = 0L,
+    ): MarginaliaQuote = forDate(dateTime.toLocalDate(), customQuotes, builtIn, offset)
 }
 
 object MarginaliaLayoutPolicy {
     const val MAX_QUOTE_LINES = 6
+
+    /**
+     * Readable floor for the stepped-down quote size. Real quotes (built-ins and
+     * ordinary customs, even with a tall header or a 200% font scale) fit above
+     * this floor once the expanded allowance below is used.
+     */
+    const val MIN_QUOTE_FONT_SP = 15f
+
+    /**
+     * Last-resort floor, used only when a quote cannot fit the expanded allowance
+     * even at [MIN_QUOTE_FONT_SP]: showing the whole quote matters more than the
+     * floor, so fitting wins over readability for pathological lengths.
+     */
+    const val EMERGENCY_MIN_QUOTE_FONT_SP = 10f
+
+    /** Step between candidate quote sizes while stepping down. */
+    const val QUOTE_FONT_STEP_SP = 1f
+
+    /**
+     * Clear space kept below an expanded quote block (above the navigation inset),
+     * so an expanded quote never crowds the gesture/navigation area.
+     */
+    const val EXPANDED_BOTTOM_CLEARANCE_DP = 48f
 
     /** Fraction of the below-header area the quote+attribution block may occupy. */
     const val QUOTE_HEIGHT_FRACTION = 0.40f
@@ -288,9 +372,91 @@ object MarginaliaLayoutPolicy {
     }
 
     /**
-     * Line budget for the quote inside its capped block, reserving room for the
-     * attribution so neither clips at large font scales. Always between 1 and
-     * [MAX_QUOTE_LINES]; excess text ellipsises instead of overflowing.
+     * Expanded allowance used only when a quote does not fit at its normal size
+     * within [maxBlockHeightDp]: the block may grow into the space below the
+     * bottom-third ceiling, but its bottom (with the weighted spacers) still stays
+     * at least [EXPANDED_BOTTOM_CLEARANCE_DP] above the navigation inset. Never
+     * smaller than the preferred cap, never larger than the inner area.
+     */
+    fun expandedMaxBlockHeightDp(
+        headerBottomDp: Float,
+        viewportHeightDp: Float,
+        innerHeightDp: Float,
+        compact: Boolean,
+        bottomInsetDp: Float,
+    ): Float {
+        val preferred = maxBlockHeightDp(headerBottomDp, viewportHeightDp, innerHeightDp, compact)
+        if (innerHeightDp <= 0f || viewportHeightDp <= 0f) return preferred
+        val expandedCeilingDp =
+            viewportHeightDp - bottomInsetDp.coerceAtLeast(0f) - EXPANDED_BOTTOM_CLEARANCE_DP
+        val ceilingCap = (
+            expandedCeilingDp - headerBottomDp - TOP_SPACER_WEIGHT * innerHeightDp
+            ) / (1f - TOP_SPACER_WEIGHT)
+        val expanded = if (ceilingCap > 0f) minOf(innerHeightDp, ceilingCap) else preferred
+        return maxOf(preferred, expanded).coerceAtMost(innerHeightDp)
+    }
+
+    /** Candidate sizes from [baseSp] down to [minSp] inclusive, in [stepSp] steps. */
+    fun fontSizesDownTo(
+        baseSp: Float,
+        minSp: Float,
+        stepSp: Float = QUOTE_FONT_STEP_SP,
+    ): List<Float> {
+        if (baseSp <= 0f) return listOf(minSp)
+        if (stepSp <= 0f) return listOf(baseSp)
+        if (baseSp <= minSp) return listOf(baseSp)
+        val sizes = ArrayList<Float>()
+        var current = baseSp
+        while (current > minSp + 0.001f) {
+            sizes += current
+            current -= stepSp
+        }
+        sizes += minSp
+        return sizes
+    }
+
+    /**
+     * Picks the quote font size (in sp, before system font scaling) that shows the
+     * whole quote with no truncation: the largest size, stepping down in small
+     * steps, whose measured block height fits [preferredHeightDp] first, then the
+     * [expandedHeightDp] allowance, never below [MIN_QUOTE_FONT_SP] unless a quote
+     * cannot fit expanded even there — then down to [EMERGENCY_MIN_QUOTE_FONT_SP]
+     * so the full text still shows. [heightAtSizeSp] measures the whole block
+     * (quote plus attribution) at a candidate size; it is called at most once per
+     * distinct size.
+     */
+    fun chosenQuoteFontSizeSp(
+        baseSp: Float,
+        preferredHeightDp: Float,
+        expandedHeightDp: Float,
+        heightAtSizeSp: (Float) -> Float,
+    ): Float {
+        val base = if (baseSp > 0f) baseSp else MIN_QUOTE_FONT_SP
+        val cache = HashMap<Float, Float>()
+        fun heightAt(sizeSp: Float): Float =
+            cache.getOrPut(sizeSp) { heightAtSizeSp(sizeSp) }
+        fun firstFitting(sizes: List<Float>, allowedDp: Float): Float? =
+            sizes.firstOrNull { heightAt(it) <= allowedDp }
+
+        val readableFloor = minOf(MIN_QUOTE_FONT_SP, base)
+        val readableSizes = fontSizesDownTo(base, readableFloor)
+        firstFitting(readableSizes, preferredHeightDp)?.let { return it }
+        val expandedAllowance = maxOf(expandedHeightDp, preferredHeightDp)
+        firstFitting(readableSizes, expandedAllowance)?.let { return it }
+        val emergencyFloor = minOf(EMERGENCY_MIN_QUOTE_FONT_SP, readableFloor)
+        if (emergencyFloor < readableFloor) {
+            val emergencySizes = fontSizesDownTo(readableFloor, emergencyFloor)
+                .filter { it < readableFloor }
+            firstFitting(emergencySizes, expandedAllowance)?.let { return it }
+            return emergencyFloor
+        }
+        return readableFloor
+    }
+
+    /**
+     * Diagnostic line budget for the quote inside its preferred block, reserving
+     * room for the attribution. The home screen itself never truncates to this
+     * budget (see [chosenQuoteFontSizeSp]); it only documents the quiet layout.
      */
     fun quoteMaxLines(
         availableHeightDp: Float,

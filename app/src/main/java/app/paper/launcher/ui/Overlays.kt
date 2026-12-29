@@ -297,6 +297,11 @@ private fun MarginaliaQuotesEditor(vm: LauncherViewModel, look: PaperLook) {
         style = PaperType.secondary(look, 14f),
         modifier = Modifier.padding(top = 8.dp),
     )
+    TextAction(
+        text = "Next quote",
+        look = look,
+        enabled = vm.canAdvanceMarginaliaQuote,
+    ) { vm.nextMarginaliaQuote() }
     QuoteTextField(
         value = quoteText,
         onValueChange = { quoteText = it },
@@ -331,15 +336,13 @@ private fun MarginaliaQuotesEditor(vm: LauncherViewModel, look: PaperLook) {
             BasicText(
                 text = quote.text,
                 style = PaperType.app(look, 16f),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+                overflow = TextOverflow.Visible,
             )
             quote.attribution?.takeIf { it.isNotBlank() }?.let { attribution ->
                 BasicText(
                     text = attribution,
                     style = PaperType.secondary(look, 13f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
