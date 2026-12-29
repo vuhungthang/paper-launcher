@@ -2,11 +2,13 @@ package app.paper.launcher
 
 import app.paper.launcher.core.CalendarStyle
 import app.paper.launcher.core.ClockStyle
+import app.paper.launcher.core.Contrast
 import app.paper.launcher.core.DefaultLauncherState
 import app.paper.launcher.core.HomeMode
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.SettingsBackAction
 import app.paper.launcher.core.SettingsChapter
+import app.paper.launcher.core.SettingsChromePolicy
 import app.paper.launcher.core.SettingsNavigationPolicy
 import app.paper.launcher.core.SettingsSummaries
 import app.paper.launcher.core.StyleSetting
@@ -180,12 +182,82 @@ class SettingsSummariesTest {
     }
 
     @Test
-    fun chevronsMirrorInRtl() {
+    fun chevronsAreBidiMirroredByComposeNotManuallySwapped() {
+        // U+203A/U+2039 are Unicode bidi-mirrored: Compose flips them in RTL
+        // automatically, so manually swapping here would double-mirror them
+        // and point the wrong way. Both layouts must get the same glyph.
         assertEquals("›", SettingsSummaries.chevron(isRtl = false))
-        assertEquals("‹", SettingsSummaries.chevron(isRtl = true))
+        assertEquals("›", SettingsSummaries.chevron(isRtl = true))
         assertEquals("‹", SettingsSummaries.backChevron(isRtl = false))
-        assertEquals("›", SettingsSummaries.backChevron(isRtl = true))
+        assertEquals("‹", SettingsSummaries.backChevron(isRtl = true))
+        // Arrows are not bidi-mirrored, so the pill arrow still swaps manually.
         assertEquals("→", SettingsSummaries.forwardArrow(isRtl = false))
         assertEquals("←", SettingsSummaries.forwardArrow(isRtl = true))
+    }
+}
+
+class SettingsInputBorderContrastTest {
+    // Exact PaperLooks colors (background, ink, dark) for all 4 looks.
+    private data class LookArgb(val name: String, val background: Int, val ink: Int, val dark: Boolean)
+
+    private val looks = listOf(
+        LookArgb("PaperLight", 0xFFEFECE5.toInt(), 0xFF292824.toInt(), dark = false),
+        LookArgb("PaperDark", 0xFF171614.toInt(), 0xFFEDE6DA.toInt(), dark = true),
+        LookArgb("MonoWhite", 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), dark = false),
+        LookArgb("MonoBlack", 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), dark = true),
+    )
+
+    @Test
+    fun unfocusedAndFocusedInputBordersPass45AgainstCardSurfaceOnAllLooks() {
+        for (look in looks) {
+            val surface = SettingsChromePolicy.cardSurfaceArgb(
+                backgroundArgb = look.background,
+                inkArgb = look.ink,
+                dark = look.dark,
+            )
+            for (focused in listOf(false, true)) {
+                val border = SettingsChromePolicy.inputBorderArgb(
+                    inkArgb = look.ink,
+                    surfaceArgb = surface,
+                    focused = focused,
+                )
+                val ratio = Contrast.ratio(border, surface)
+                assertTrue(
+                    "${look.name} focused=$focused border vs card surface = $ratio (< 4.5)",
+                    ratio >= 4.5,
+                )
+                // The border's outer edge sits against the page background too.
+                val ratioVsPage = Contrast.ratio(border, look.background)
+                assertTrue(
+                    "${look.name} focused=$focused border vs page background = $ratioVsPage (< 4.5)",
+                    ratioVsPage >= 4.5,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun borderAlphasAreTheTestedConstants() {
+        // Guards the documented DG values against a silent alpha regression:
+        // 0.4f unfocused computed to 2.31:1-3.67:1 and failed; 0.68f passes.
+        assertEquals(0.68f, SettingsChromePolicy.INPUT_BORDER_UNFOCUSED_ALPHA, 0f)
+        assertEquals(1f, SettingsChromePolicy.INPUT_BORDER_FOCUSED_ALPHA, 0f)
+    }
+
+    @Test
+    fun cardSurfaceLightensLightLooksAndDarkLooksTowardInk() {
+        val paperLightSurface = SettingsChromePolicy.cardSurfaceArgb(
+            backgroundArgb = 0xFFEFECE5.toInt(),
+            inkArgb = 0xFF292824.toInt(),
+            dark = false,
+        )
+        // PaperLight #EFECE5 lightened 45% toward white is #F6F5F1-ish.
+        assertEquals(0xFFF6F5F1.toInt(), paperLightSurface)
+        val monoBlackSurface = SettingsChromePolicy.cardSurfaceArgb(
+            backgroundArgb = 0xFF000000.toInt(),
+            inkArgb = 0xFFFFFFFF.toInt(),
+            dark = true,
+        )
+        assertEquals(0xFF121212.toInt(), monoBlackSurface)
     }
 }

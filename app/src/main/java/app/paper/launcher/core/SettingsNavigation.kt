@@ -121,12 +121,63 @@ object SettingsSummaries {
         else -> "Not set"
     }
 
-    /** Forward chevron for summary rows, mirrored in RTL. */
-    fun chevron(isRtl: Boolean): String = if (isRtl) "‹" else "›"
+    /**
+     * Forward chevron for summary rows. U+203A/U+2039 are Unicode bidi-mirrored
+     * characters: Compose mirrors them automatically in RTL layouts, so this
+     * always returns the LTR glyph and must NOT be swapped manually (that
+     * would double-mirror and point the wrong way in RTL). [isRtl] is kept
+     * for call-site symmetry with [forwardArrow].
+     */
+    fun chevron(isRtl: Boolean): String = "›"
 
-    /** Back chevron (points back toward the cover), mirrored in RTL. */
-    fun backChevron(isRtl: Boolean): String = if (isRtl) "›" else "‹"
+    /** Back chevron (points back toward the cover); see [chevron] on bidi mirroring. */
+    fun backChevron(isRtl: Boolean): String = "‹"
 
-    /** Forward arrow for the "Next quote" pill, mirrored in RTL. */
+    /** Forward arrow for the "Next quote" pill, mirrored manually in RTL (arrows are not bidi-mirrored). */
     fun forwardArrow(isRtl: Boolean): String = if (isRtl) "←" else "→"
+}
+
+/**
+ * Contrast-critical chrome for Settings cards/inputs, in plain ARGB ints so
+ * the exact production colors are unit-testable against [Contrast] on the JVM.
+ */
+object SettingsChromePolicy {
+    /** Unfocused input border: ink at this alpha over [cardSurfaceArgb] passes >= 4.5:1 on all 4 looks. */
+    const val INPUT_BORDER_UNFOCUSED_ALPHA = 0.68f
+
+    /** Focused input border: full ink. */
+    const val INPUT_BORDER_FOCUSED_ALPHA = 1f
+
+    private const val LIGHT_SURFACE_FRACTION = 0.45f
+    private const val DARK_SURFACE_FRACTION = 0.07f
+
+    /**
+     * Card/input surface: lightened toward white on light looks (so ink text
+     * keeps >= 4.5:1 on PaperLight) and toward ink on dark looks.
+     */
+    fun cardSurfaceArgb(backgroundArgb: Int, inkArgb: Int, dark: Boolean): Int {
+        val target = if (dark) inkArgb else WHITE_ARGB
+        val fraction = if (dark) DARK_SURFACE_FRACTION else LIGHT_SURFACE_FRACTION
+        return lerpArgb(backgroundArgb, target, fraction)
+    }
+
+    /** Effective (composited) input border color for a focus state. */
+    fun inputBorderArgb(inkArgb: Int, surfaceArgb: Int, focused: Boolean): Int =
+        Contrast.composite(
+            foreground = inkArgb,
+            background = surfaceArgb,
+            alpha = if (focused) INPUT_BORDER_FOCUSED_ALPHA else INPUT_BORDER_UNFOCUSED_ALPHA,
+        )
+
+    private const val WHITE_ARGB: Int = -0x1
+
+    private fun lerpArgb(from: Int, to: Int, fraction: Float): Int {
+        val f = fraction.coerceIn(0f, 1f)
+        fun channel(shift: Int): Int {
+            val start = (from shr shift) and 0xFF
+            val end = (to shr shift) and 0xFF
+            return Math.round(start + (end - start) * f).coerceIn(0, 255)
+        }
+        return (channel(24) shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }
 }

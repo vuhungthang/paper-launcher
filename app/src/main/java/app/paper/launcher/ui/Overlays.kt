@@ -75,7 +75,9 @@ import app.paper.launcher.core.MarginaliaQuotes
 import app.paper.launcher.core.ListScreenKind
 import app.paper.launcher.core.OverlayInsets
 import app.paper.launcher.core.QueryScrollTracker
+import androidx.compose.ui.graphics.toArgb
 import app.paper.launcher.core.SettingsChapter
+import app.paper.launcher.core.SettingsChromePolicy
 import app.paper.launcher.core.SettingsSummaries
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
@@ -308,23 +310,19 @@ private fun settingsSerifStyle(
 )
 
 /**
- * Card/input surface lightened toward white on light looks (so ink at 0.72
- * alpha keeps >= 4.5:1 on PaperLight) and toward ink on dark looks.
+ * Card/input surface from [SettingsChromePolicy]: lightened toward white on
+ * light looks (so ink at 0.72 alpha keeps >= 4.5:1 on PaperLight) and toward
+ * ink on dark looks. The ARGB math lives in core so unit tests assert the
+ * exact production colors.
  */
 private fun settingsCardSurface(look: PaperLook): androidx.compose.ui.graphics.Color =
-    if (look.dark) {
-        androidx.compose.ui.graphics.lerp(
-            look.background,
-            look.ink,
-            0.07f,
-        )
-    } else {
-        androidx.compose.ui.graphics.lerp(
-            look.background,
-            androidx.compose.ui.graphics.Color.White,
-            0.45f,
-        )
-    }
+    androidx.compose.ui.graphics.Color(
+        SettingsChromePolicy.cardSurfaceArgb(
+            backgroundArgb = look.background.toArgb(),
+            inkArgb = look.ink.toArgb(),
+            dark = look.dark,
+        ),
+    )
 
 @Composable
 private fun Hairline(look: PaperLook, modifier: Modifier = Modifier) {
@@ -635,7 +633,9 @@ private fun MarginaliaQuotesEditor(vm: LauncherViewModel, look: PaperLook, today
             .background(settingsCardSurface(look), RoundedCornerShape(24.dp))
             .border(
                 1.dp,
-                look.ink.copy(alpha = if (canAdvance) 0.35f else 0.18f),
+                look.ink.copy(
+                    alpha = if (canAdvance) SettingsChromePolicy.INPUT_BORDER_UNFOCUSED_ALPHA else 0.18f,
+                ),
                 RoundedCornerShape(24.dp),
             )
             .clickable(
@@ -791,9 +791,15 @@ private fun QuoteTextField(
             .heightIn(min = 56.dp)
             .background(settingsCardSurface(look), RoundedCornerShape(12.dp))
             .border(
-                1.dp,
-                look.ink.copy(alpha = if (focused) 0.6f else 0.4f),
-                RoundedCornerShape(12.dp),
+                width = if (focused) 1.5.dp else 1.dp,
+                color = look.ink.copy(
+                    alpha = if (focused) {
+                        SettingsChromePolicy.INPUT_BORDER_FOCUSED_ALPHA
+                    } else {
+                        SettingsChromePolicy.INPUT_BORDER_UNFOCUSED_ALPHA
+                    },
+                ),
+                shape = RoundedCornerShape(12.dp),
             )
             .semantics { contentDescription = label }
             .padding(horizontal = 14.dp, vertical = 12.dp),
