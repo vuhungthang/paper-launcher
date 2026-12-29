@@ -10,7 +10,7 @@ A calm, original Android home screen for daily use on a Pixel 7. Personal use, o
 
 ## Requirements
 1. **Home app.** Can be chosen as the default home app. Pressing Home returns to the plain home screen from any state inside the app (all apps, search, menus, settings). Back on the home screen does nothing.
-2. **Home screen.** Matches `design/`: current weekday and date, the small handwritten mark, up to six favorites as text only, no icons, no dividers. The date follows midnight, time, time zone and locale changes without a restart. No unread dot in version 1.
+2. **Home screen.** Matches `design/`: current weekday and date, the small handwritten mark, up to six favorites as text only, no icons, no dividers. The date follows midnight, time, time zone and locale changes without a restart. No unread dot in version 1. In version 1.3 the Settings Home toggle switches Favorites/Marginalia (Favorites by default); Marginalia is a zero-favorites home mode that preserves saved favorites and shows one daily quote from 87 built-ins, including Vietnamese quotes, or custom quotes added in Settings.
 3. **Favorites.** First run picks up to six sensible defaults that exist on the device (phone, messages, camera, maps, music, notes or close equivalents) and never shows an app that is not installed. The user can add, remove, replace and reorder them. The choice survives process death, reboot and app update. Damaged or missing saved data must never stop the home screen from opening. A favorite whose app is uninstalled disappears without a crash; one that is temporarily unavailable or being updated is not lost.
 4. **Edge alphabet.** Touching the right edge fades the alphabet in. Sliding selects a letter with a light haptic tick, and the list shows ALL installed launchable apps at that letter, continuing to neighbouring letters. Releasing leaves the list open so an app can be tapped; the alphabet fades out. Letters without apps are handled gracefully. Names starting with digits, symbols or accented and non-Latin letters stay reachable; accented Latin letters, including Vietnamese, sort under their base letter (Đ under D).
 5. **Gesture navigation.** The edge alphabet must work with Android gesture navigation, where the right edge is also the system Back gesture. State the chosen approach and its limits.
@@ -26,6 +26,6 @@ A calm, original Android home screen for daily use on a Pixel 7. Personal use, o
 Unread dots, widgets, folders, pages, icon packs, icons, shortcuts, wallpaper features, backup, tablets, translations.
 
 ## Done means
-- `./gradlew assembleDebug test lint` passes from a clean checkout, with ANDROID_HOME given by the environment and no secrets.
+- `./gradlew assembleDebug test lint` passes from a clean checkout, with ANDROID_HOME given by the environment and no secrets; 306 JUnit 4 tests in 29 files.
 - Unit tests cover sorting and letter grouping, search, first-run defaults, favorites saving with damaged data, and favorites when apps disappear.
 - `README.md` explains how to build, install, set as home app, and get the old home screen back if something goes wrong.
