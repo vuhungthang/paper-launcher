@@ -92,15 +92,35 @@ fun MarginaliaContent(
             fontSize = sizeSp.sp,
             lineHeight = (sizeSp * lineHeightFactor).sp,
         )
-        val attributionHeightDp = if (attribution == null) {
-            0f
+        val attributionBaseSizeSp = if (attributionStyle.fontSize.isSpecified) {
+            attributionStyle.fontSize.value
         } else {
-            val measured = textMeasurer.measure(
-                text = attribution,
-                style = attributionStyle,
-                constraints = Constraints(maxWidth = widthPx),
+            16f
+        }
+        val attributionLineHeightFactor = if (
+            attributionStyle.fontSize.isSpecified &&
+            attributionStyle.lineHeight.isSpecified &&
+            attributionStyle.fontSize.value > 0f
+        ) {
+            (attributionStyle.lineHeight.value / attributionStyle.fontSize.value)
+                .coerceAtLeast(0.1f)
+        } else {
+            1.14f
+        }
+        // Below the emergency floor, scale the attribution down in proportion to
+        // the quote size (both are in sp, so system fontScale applies to both and
+        // cancels in the ratio): extreme blocks then keep shrinking as a whole
+        // until they fit the inner height instead of clipping off-screen.
+        fun attributionStyleAt(quoteSizeSp: Float): TextStyle {
+            if (quoteSizeSp >= MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP) {
+                return attributionStyle
+            }
+            val scaledSizeSp = attributionBaseSizeSp *
+                (quoteSizeSp / MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP)
+            return attributionStyle.copy(
+                fontSize = scaledSizeSp.sp,
+                lineHeight = (scaledSizeSp * attributionLineHeightFactor).sp,
             )
-            with(density) { measured.size.height.toDp().value } + 14f
         }
         fun blockHeightAt(sizeSp: Float): Float {
             val measured = textMeasurer.measure(
@@ -108,16 +128,27 @@ fun MarginaliaContent(
                 style = quoteStyleAt(sizeSp),
                 constraints = Constraints(maxWidth = widthPx),
             )
-            return with(density) { measured.size.height.toDp().value } + attributionHeightDp
+            var heightDp = with(density) { measured.size.height.toDp().value }
+            if (attribution != null) {
+                val attributionMeasured = textMeasurer.measure(
+                    text = attribution,
+                    style = attributionStyleAt(sizeSp),
+                    constraints = Constraints(maxWidth = widthPx),
+                )
+                heightDp += with(density) { attributionMeasured.size.height.toDp().value } + 14f
+            }
+            return heightDp
         }
         // Step down (then expand below the bottom third) until the measured block
         // fits; the chosen size is the largest that fits, so ordinary quotes keep
-        // their normal quiet size and placement.
+        // their normal quiet size and placement. Pathological lengths keep
+        // stepping below the emergency floor until they fit the inner height.
         val chosenSizeSp = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
             baseSp = baseSizeSp,
             preferredHeightDp = preferredMaxHeightDp,
             expandedHeightDp = expandedMaxHeightDp,
             heightAtSizeSp = { sizeSp -> blockHeightAt(sizeSp) },
+            innerHeightDp = innerHeightDp,
         )
         val chosenHeightDp = blockHeightAt(chosenSizeSp)
         val blockMaxHeight = (
@@ -140,7 +171,7 @@ fun MarginaliaContent(
                     Spacer(Modifier.height(14.dp))
                     BasicText(
                         text = it,
-                        style = attributionStyle,
+                        style = attributionStyleAt(chosenSizeSp),
                         overflow = TextOverflow.Visible,
                         modifier = Modifier.fillMaxWidth(),
                     )

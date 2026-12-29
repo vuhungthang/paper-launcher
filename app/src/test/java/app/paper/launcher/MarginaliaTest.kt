@@ -959,13 +959,52 @@ class MarginaliaNoTruncationPolicyTest {
         ) { size -> size * 20f }
         assertEquals(12f, chosen, 0.001f)
         assertTrue(chosen * 20f <= 250f)
-        // Nothing fits: the emergency floor is returned rather than truncating.
+        // Nothing fits the expanded allowance: sizing continues below the
+        // emergency floor in fine steps until the inner height fits (here
+        // 8sp -> 960dp <= 1000dp inner; 8.5sp -> 1020dp does not).
         val floored = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
             baseSp = 27f,
             preferredHeightDp = 100f,
             expandedHeightDp = 250f,
-        ) { size -> size * 100f }
-        assertEquals(MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP, floored, 0.001f)
+            heightAtSizeSp = { size -> size * 120f },
+            innerHeightDp = 1000f,
+        )
+        assertEquals(8f, floored, 0.001f)
+        assertTrue(floored < MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP)
+        assertTrue(floored * 120f <= 1000f)
+    }
+
+    @Test
+    fun extremeLengthKeepsScalingBelowEmergencyFloorToFitInnerHeight() {
+        // DG reproducer shape: at the 10sp emergency floor the block measures
+        // 871.7dp, taller than the 491.6dp inner height under a tall header at
+        // 200% font scale. Height scales ~size^2 (lines x line height), so the
+        // largest 0.5sp-step size fitting the inner height is 7.5sp
+        // (871.7 * 0.75^2 = 490.3dp <= 491.6dp; 8sp would be 557.9dp).
+        fun heightAt(sizeSp: Float): Float {
+            val ratio = sizeSp / 10f
+            return 871.7f * ratio * ratio
+        }
+        val chosen = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 90f,
+            expandedHeightDp = 422.9f,
+            heightAtSizeSp = { size -> heightAt(size) },
+            innerHeightDp = 491.6f,
+        )
+        assertEquals(7.5f, chosen, 0.001f)
+        assertTrue(heightAt(chosen) <= 491.6f)
+        assertTrue(chosen >= MarginaliaLayoutPolicy.ABSOLUTE_MIN_QUOTE_FONT_SP)
+        // Even a block that cannot fit at the absolute floor returns that floor
+        // (the caller then caps at the inner height; see screen doc).
+        val floored = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+            baseSp = 27f,
+            preferredHeightDp = 100f,
+            expandedHeightDp = 250f,
+            heightAtSizeSp = { size -> size * 1000f },
+            innerHeightDp = 1000f,
+        )
+        assertEquals(MarginaliaLayoutPolicy.ABSOLUTE_MIN_QUOTE_FONT_SP, floored, 0.001f)
     }
 
     @Test
@@ -1164,6 +1203,156 @@ class MarginaliaNoTruncationFitTest {
     }
 }
 
+class MarginaliaExtremeFitTest {
+    private data class ExtremeSpec(
+        val label: String,
+        val fileName: String,
+        val baseSizeSp: Float,
+        val lineHeightFactor: Float,
+    )
+
+    private fun bundledFont(fileName: String): File {
+        val candidates = listOf(
+            File("src/main/res/font/$fileName"),
+            File("app/src/main/res/font/$fileName"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("Bundled font not found for test: $fileName (searched $candidates)")
+    }
+
+    @Test
+    fun extremeLongQuotesFitInnerHeightAt200PercentWithTallHeader() {
+        // DG reproducer: 200% font scale + tall Digital/Month header leaving a
+        // 491.6dp inner height (915.6 viewport - 400 header - 24 inset).
+        val viewportHeightDp = 915.6f
+        val headerBottomDp = 400f
+        val innerHeightDp = 491.6f
+        val bottomInsetDp = 24f
+        val fontScale = 2f
+        val availableWidthDp = 315.4f
+        val preferred = MarginaliaLayoutPolicy.maxBlockHeightDp(
+            headerBottomDp = headerBottomDp,
+            viewportHeightDp = viewportHeightDp,
+            innerHeightDp = innerHeightDp,
+            compact = false,
+        )
+        val expanded = MarginaliaLayoutPolicy.expandedMaxBlockHeightDp(
+            headerBottomDp = headerBottomDp,
+            viewportHeightDp = viewportHeightDp,
+            innerHeightDp = innerHeightDp,
+            compact = false,
+            bottomInsetDp = bottomInsetDp,
+        )
+        val attribution200 =
+            "A very long attribution for a saved passage. ".repeat(5).trim().take(200)
+        assertEquals(200, attribution200.length)
+        val vietnamese500 = (
+            "Thỉnh thoảng tắm mình trong dòng sông trong trẻo của tuổi thơ sẽ giúp bạn " +
+                "gột rửa những bụi bặm của thế giới người lớn một cách diệu kỳ. "
+            ).repeat(4).trim().take(500)
+        assertEquals(500, vietnamese500.length)
+        val maxQuote1000 =
+            "Attention is the rarest and purest form of generosity. ".repeat(19).trim().take(1000)
+        assertEquals(1000, maxQuote1000.length)
+        val quotes = listOf(
+            MarginaliaQuote(vietnamese500, attribution200),
+            MarginaliaQuote(maxQuote1000, attribution200),
+        )
+        val monoSpec = ExtremeSpec("NewsreaderMono", "newsreader_400.ttf", 27f, 1.28f)
+        val dancingSpec = ExtremeSpec(
+            LetteringStyle.DANCING.name,
+            "dancing_script_wght.ttf",
+            24f * LetteringPolicy.scale(LetteringStyle.DANCING, LetteringRole.WORD),
+            LetteringPolicy.metrics(LetteringStyle.DANCING).lineHeightFactor,
+        )
+        val patrickSpec = ExtremeSpec(
+            LetteringStyle.PATRICK.name,
+            "patrick_hand_regular.ttf",
+            24f * LetteringPolicy.scale(LetteringStyle.PATRICK, LetteringRole.WORD),
+            LetteringPolicy.metrics(LetteringStyle.PATRICK).lineHeightFactor,
+        )
+        val specs = listOf(monoSpec, dancingSpec, patrickSpec)
+        val fonts = specs.associate { it.label to TtfAdvances(bundledFont(it.fileName)) }
+        val italicFont = TtfAdvances(bundledFont("newsreader_italic_400.ttf"))
+        fun heightAt(font: TtfAdvances, spec: ExtremeSpec, quote: MarginaliaQuote, sizeSp: Float): Float {
+            val effective = sizeSp * fontScale
+            val lines = font.wrapLines(quote.text, effective, availableWidthDp)
+            var height = lines * effective * spec.lineHeightFactor
+            val attribution = quote.attribution
+            if (attribution != null) {
+                // Mirrors MarginaliaScreen: below the 10sp emergency floor the
+                // attribution scales down in proportion to the quote size.
+                val attributionSizeSp = if (sizeSp >= MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP) {
+                    16f
+                } else {
+                    16f * sizeSp / MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP
+                }
+                val attributionLines = italicFont.wrapLines(
+                    attribution,
+                    attributionSizeSp * fontScale,
+                    availableWidthDp,
+                )
+                height += attributionLines *
+                    (attributionSizeSp * 1.14f - 0.02f) * fontScale + 14f
+            }
+            return height
+        }
+        val failures = ArrayList<String>()
+        for (quote in quotes) {
+            val contexts = ArrayList<Pair<String, ExtremeSpec>>()
+            contexts += "Mono" to monoSpec
+            for (chosen in listOf(LetteringStyle.DANCING, LetteringStyle.PATRICK)) {
+                val resolved = MarginaliaPaperLettering.forQuote(chosen, quote.text)
+                contexts += "Paper($chosen->$resolved)" to specs.first { it.label == resolved.name }
+            }
+            for ((context, spec) in contexts) {
+                val font = fonts.getValue(spec.label)
+                val atEmergency = heightAt(font, spec, quote, MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP)
+                val chosenSize = MarginaliaLayoutPolicy.chosenQuoteFontSizeSp(
+                    baseSp = spec.baseSizeSp,
+                    preferredHeightDp = preferred,
+                    expandedHeightDp = expanded,
+                    heightAtSizeSp = { size -> heightAt(font, spec, quote, size) },
+                    innerHeightDp = innerHeightDp,
+                )
+                val fittedHeight = heightAt(font, spec, quote, chosenSize)
+                if (fittedHeight > innerHeightDp + 0.01f) {
+                    failures += "${spec.label} [$context]: fitted height ${fittedHeight}dp " +
+                        "exceeds inner ${innerHeightDp}dp at ${chosenSize}sp " +
+                        "(at 10sp emergency floor: ${atEmergency}dp) " +
+                        "for ${quote.text.length}-char quote"
+                }
+                if (chosenSize < MarginaliaLayoutPolicy.ABSOLUTE_MIN_QUOTE_FONT_SP) {
+                    failures += "${spec.label} [$context]: chosen ${chosenSize}sp below " +
+                        "absolute floor for ${quote.text.length}-char quote"
+                }
+                if (chosenSize >= MarginaliaLayoutPolicy.MIN_QUOTE_FONT_SP) {
+                    failures += "${spec.label} [$context]: expected below-readable sizing " +
+                        "for ${quote.text.length}-char quote, got ${chosenSize}sp"
+                }
+            }
+        }
+        // The reproducer must really be extreme at the emergency floor (Mono,
+        // 1000-char quote + 200-char attribution), i.e. this test cannot pass
+        // vacuously through the ordinary readable/emergency paths.
+        val monoFont = fonts.getValue(monoSpec.label)
+        val emergencyHeight = heightAt(
+            monoFont,
+            monoSpec,
+            quotes[1],
+            MarginaliaLayoutPolicy.EMERGENCY_MIN_QUOTE_FONT_SP,
+        )
+        assertTrue(
+            "Expected 1000-char case to exceed inner height at 10sp, was ${emergencyHeight}dp",
+            emergencyHeight > innerHeightDp,
+        )
+        assertTrue(
+            "Extreme quotes clipped at inner height:\n" + failures.joinToString("\n"),
+            failures.isEmpty(),
+        )
+    }
+}
+
 class MarginaliaSourcePolicyTest {
     private fun projectFile(relative: String): File {
         val candidates = listOf(
@@ -1187,6 +1376,8 @@ class MarginaliaSourcePolicyTest {
         assertTrue(screen.contains("chosenQuoteFontSizeSp"))
         assertTrue(screen.contains("rememberTextMeasurer"))
         assertTrue(screen.contains("expandedMaxBlockHeightDp"))
+        assertTrue(screen.contains("innerHeightDp = innerHeightDp"))
+        assertTrue(screen.contains("attributionStyleAt"))
     }
 
     @Test

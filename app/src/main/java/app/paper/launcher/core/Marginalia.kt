@@ -318,6 +318,16 @@ object MarginaliaLayoutPolicy {
      */
     const val EMERGENCY_MIN_QUOTE_FONT_SP = 10f
 
+    /**
+     * Absolute floor for pathological lengths (e.g. a maximal 1000-char quote plus
+     * a 200-char attribution at 200% font scale under a tall header, where even
+     * 10sp measures taller than the whole inner area): sizing continues below
+     * [EMERGENCY_MIN_QUOTE_FONT_SP] in fine steps — with the attribution scaled
+     * proportionally by the caller — until the measured block fits the full inner
+     * height, so the full text still shows instead of clipping off-screen.
+     */
+    const val ABSOLUTE_MIN_QUOTE_FONT_SP = 4f
+
     /** Step between candidate quote sizes while stepping down. */
     const val QUOTE_FONT_STEP_SP = 1f
 
@@ -420,15 +430,20 @@ object MarginaliaLayoutPolicy {
      * whole quote with no truncation: the largest size, stepping down in small
      * steps, whose measured block height fits [preferredHeightDp] first, then the
      * [expandedHeightDp] allowance, never below [MIN_QUOTE_FONT_SP] unless a quote
-     * cannot fit expanded even there — then down to [EMERGENCY_MIN_QUOTE_FONT_SP]
-     * so the full text still shows. [heightAtSizeSp] measures the whole block
-     * (quote plus attribution) at a candidate size; it is called at most once per
-     * distinct size.
+     * cannot fit expanded even there — then down to
+     * [EMERGENCY_MIN_QUOTE_FONT_SP], and finally, for pathological lengths that
+     * still exceed the full inner height ([innerHeightDp], defaulting to the
+     * expanded allowance) at that floor, in 0.5sp steps down to
+     * [ABSOLUTE_MIN_QUOTE_FONT_SP] so the full text still shows. Callers scale the
+     * attribution proportionally below the emergency floor (see
+     * [heightAtSizeSp]). [heightAtSizeSp] measures the whole block (quote plus
+     * attribution) at a candidate size; it is called at most once per distinct size.
      */
     fun chosenQuoteFontSizeSp(
         baseSp: Float,
         preferredHeightDp: Float,
         expandedHeightDp: Float,
+        innerHeightDp: Float? = null,
         heightAtSizeSp: (Float) -> Float,
     ): Float {
         val base = if (baseSp > 0f) baseSp else MIN_QUOTE_FONT_SP
@@ -448,9 +463,16 @@ object MarginaliaLayoutPolicy {
             val emergencySizes = fontSizesDownTo(readableFloor, emergencyFloor)
                 .filter { it < readableFloor }
             firstFitting(emergencySizes, expandedAllowance)?.let { return it }
-            return emergencyFloor
         }
-        return readableFloor
+        // Extreme lengths: keep stepping below the emergency floor (in finer
+        // steps, with the attribution scaled by the caller) until the measured
+        // block fits the full inner height — anything else would clip off-screen.
+        val innerAllowance = maxOf(innerHeightDp ?: expandedAllowance, expandedAllowance)
+        val absoluteFloor = minOf(ABSOLUTE_MIN_QUOTE_FONT_SP, emergencyFloor)
+        val extremeSizes = fontSizesDownTo(emergencyFloor, absoluteFloor, stepSp = 0.5f)
+            .filter { it < emergencyFloor }
+        firstFitting(extremeSizes, innerAllowance)?.let { return it }
+        return absoluteFloor
     }
 
     /**
