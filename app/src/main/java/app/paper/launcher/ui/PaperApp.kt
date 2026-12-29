@@ -198,6 +198,7 @@ fun PaperApp(vm: LauncherViewModel) {
     BackHandler(enabled = true) {
         when {
             vm.picker != null -> vm.closePicker()
+            vm.settingsChapter != null -> vm.closeSettingsChapter()
             vm.showOptions -> vm.closeOptions()
             vm.menuTarget != null -> vm.closeMenu()
             vm.screen != LauncherScreen.HOME || vm.query.isNotEmpty() -> vm.goHome()
@@ -237,7 +238,7 @@ fun PaperApp(vm: LauncherViewModel) {
         }
         if (vm.showOptions) {
             Box(Modifier.fillMaxSize().hideAccessibilityWhen(vm.picker != null)) {
-                OptionsOverlay(vm, look, insets)
+                OptionsOverlay(vm, look, insets, today = now.toLocalDate())
             }
         }
         vm.picker?.let { PickerOverlay(vm, look, insets) }

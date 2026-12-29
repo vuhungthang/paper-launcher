@@ -65,7 +65,9 @@ import app.paper.launcher.core.PreferenceWriteBuffer
 import app.paper.launcher.core.PreferenceWriteRetry
 import app.paper.launcher.core.RefreshObservation
 import app.paper.launcher.core.RefreshQueue
+import app.paper.launcher.core.SettingsChapter
 import app.paper.launcher.core.SettingsIntentPolicy
+import app.paper.launcher.core.SettingsNavigationPolicy
 import app.paper.launcher.core.StoredChoicePolicy
 import app.paper.launcher.core.StyleSetting
 import app.paper.launcher.model.AppEntry
@@ -172,6 +174,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var menuTarget by mutableStateOf<ContextTarget?>(null)
         private set
     var showOptions by mutableStateOf(false)
+        private set
+    var settingsChapter by mutableStateOf(SettingsNavigationPolicy.INITIAL_CHAPTER)
         private set
     var picker by mutableStateOf<PickerRequest?>(null)
         private set
@@ -621,7 +625,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun reloadFavoritesIfNeeded() {
         if (!favoritesLoaded || (!favoritesStoreUnavailable && !favoritesWriteBlocked)) return
-        if (favoritesReloadJob?.isActive == true) return
+        if (favoritesReloadJob?.isActive == true) {
+            return
+        }
         favoritesReloadJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 FavoritesLoadRetry.load { favoritesRepo.loadOutcome() }
@@ -681,7 +687,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun requestAppsRefresh(debounceMs: Long = AppRefreshPolicy.RETRY_DEBOUNCE_MS) {
         refreshQueue.request()
-        if (refreshLoopJob?.isActive == true) return
+        if (refreshLoopJob?.isActive == true) {
+            return
+        }
         refreshLoopJob = viewModelScope.launch {
             if (debounceMs > 0L) delay(debounceMs)
             while (true) {
@@ -989,6 +997,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         persistSetting(KEY_CUSTOM_QUOTES, MarginaliaQuoteCodec.encode(newList))
     }
 
+    /** The quote the home screen shows for [date] (daily pick plus Next-quote offset). */
+    fun marginaliaQuoteFor(date: java.time.LocalDate): MarginaliaQuote =
+        MarginaliaSelection.forDate(date, customQuotes, offset = quoteOffset)
+
     /** Size of the pool the home quote is drawn from right now. */
     val activeMarginaliaPoolSize: Int
         get() = MarginaliaSelection.activePoolSize(customQuotes)
@@ -1019,7 +1031,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun startSettingsWriterIfNeeded() {
         if (!settingsBuffer.hasPending()) return
-        if (settingsWriteJob?.isActive == true) return
+        if (settingsWriteJob?.isActive == true) {
+            return
+        }
         settingsWriteJob = viewModelScope.launch {
             drainSettingsWrites()
         }
@@ -1130,6 +1144,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         if (menuTarget != null) menuTarget = null
         if (showOptions) showOptions = false
+        settingsChapter = SettingsNavigationPolicy.chapterOnClose()
         if (picker != null || pickerQuery.isNotEmpty()) closePicker()
         if (scrollRequest != null) scrollRequest = null
     }
@@ -1207,12 +1222,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openOptions() {
+        settingsChapter = SettingsNavigationPolicy.INITIAL_CHAPTER
         showOptions = true
     }
 
     fun closeOptions() {
         if (showOptions) showOptions = false
         closePicker()
+        settingsChapter = SettingsNavigationPolicy.chapterOnClose()
+    }
+
+    fun selectSettingsChapter(chapter: SettingsChapter) {
+        if (!showOptions) return
+        if (settingsChapter != chapter) settingsChapter = chapter
+    }
+
+    /**
+     * Closes the active Settings chapter back to the Book Index cover (`null`).
+     * The system Back chain calls this only when no picker is open (picker has
+     * priority), and [SettingsNavigationPolicy] keeps the chapter if a picker
+     * somehow is open, so dismissing it returns to the same chapter.
+     */
+    fun closeSettingsChapter() {
+        if (picker != null) {
+            closePicker()
+            return
+        }
+        settingsChapter = SettingsNavigationPolicy.chapterAfterBack(
+            chapter = settingsChapter,
+            pickerOpen = false,
+        )
     }
 
     fun openPicker(request: PickerRequest) {
