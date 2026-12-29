@@ -30,13 +30,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -55,6 +59,7 @@ import app.paper.launcher.core.CalendarStyle
 import app.paper.launcher.core.ClockStyle
 import app.paper.launcher.core.DefaultLauncherPolicy
 import app.paper.launcher.core.FavoriteListOps
+import app.paper.launcher.core.HomeMode
 import app.paper.launcher.core.LetteringPolicy
 import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
@@ -198,6 +203,20 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
             }
         }
         Spacer(Modifier.height(28.dp))
+        SectionLabel("Home", look)
+        OptionGroup(
+            options = listOf(
+                ChoiceOption("Favorites", "Favorites", vm.homeMode == HomeMode.FAVORITES),
+                ChoiceOption("Marginalia", "Marginalia", vm.homeMode == HomeMode.MARGINALIA),
+            ),
+            look = look,
+            onSelect = { index -> vm.updateHomeMode(HomeMode.entries[index]) },
+        )
+        if (vm.homeMode == HomeMode.MARGINALIA) {
+            Spacer(Modifier.height(28.dp))
+            MarginaliaQuotesEditor(vm = vm, look = look)
+        }
+        Spacer(Modifier.height(28.dp))
         SectionLabel("Clock", look)
         OptionGroup(
             options = listOf(
@@ -261,6 +280,111 @@ fun OptionsOverlay(vm: LauncherViewModel, look: PaperLook, insets: InsetsInfo) {
         SectionLabel("Default home app", look)
         TextAction("Change default home app", look) { vm.openHomeSettings() }
     }
+}
+
+@Composable
+private fun MarginaliaQuotesEditor(vm: LauncherViewModel, look: PaperLook) {
+    var quoteText by remember { mutableStateOf("") }
+    var attributionText by remember { mutableStateOf("") }
+    SectionLabel("Daily quote", look)
+    BasicText(
+        text = if (vm.customQuotes.isEmpty()) {
+            "Add a passage of your own, or leave this empty and Marginalia will show one of its built-in quotes each day."
+        } else {
+            "Your quotes rotate daily on the home screen. Deleting them all returns to the built-in quotes."
+        },
+        style = PaperType.secondary(look, 14f),
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    QuoteTextField(
+        value = quoteText,
+        onValueChange = { quoteText = it },
+        placeholder = "Quote",
+        look = look,
+        minLines = 2,
+        maxLines = 5,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+    QuoteTextField(
+        value = attributionText,
+        onValueChange = { attributionText = it },
+        placeholder = "Attribution (optional)",
+        look = look,
+        minLines = 1,
+        maxLines = 2,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    Spacer(Modifier.height(4.dp))
+    TextAction(
+        text = "Add quote",
+        look = look,
+        enabled = quoteText.isNotBlank(),
+    ) {
+        if (vm.addCustomQuote(quoteText, attributionText)) {
+            quoteText = ""
+            attributionText = ""
+        }
+    }
+    vm.customQuotes.forEachIndexed { index, quote ->
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            BasicText(
+                text = quote.text,
+                style = PaperType.app(look, 16f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            quote.attribution?.takeIf { it.isNotBlank() }?.let { attribution ->
+                BasicText(
+                    text = attribution,
+                    style = PaperType.secondary(look, 13f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            SmallAction(
+                text = "Delete",
+                look = look,
+                description = "Delete quote: ${quote.text}",
+            ) { vm.removeCustomQuote(index) }
+        }
+    }
+}
+
+@Composable
+private fun QuoteTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    look: PaperLook,
+    minLines: Int,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = placeholder },
+        textStyle = PaperType.app(look, 17f),
+        cursorBrush = SolidColor(if (look.mono) look.ink else look.accent),
+        keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Default),
+        minLines = minLines,
+        maxLines = maxLines,
+        decorationBox = { innerTextField ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    BasicText(
+                        text = placeholder,
+                        style = PaperType.app(look, 17f, PaperLooks.secondaryInkAlpha),
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
 }
 
 private data class ChoiceOption(

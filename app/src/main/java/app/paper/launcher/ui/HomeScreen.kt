@@ -50,9 +50,11 @@ import app.paper.launcher.core.DateLabels
 import app.paper.launcher.core.HomeCompactLayout
 import app.paper.launcher.core.HomeGestures
 import app.paper.launcher.core.HomeMetrics
+import app.paper.launcher.core.HomeModePolicy
 import app.paper.launcher.core.LetteringPolicy
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.ListLayoutPolicy
+import app.paper.launcher.core.MarginaliaSelection
 import app.paper.launcher.model.AppEntry
 import app.paper.launcher.model.Favorite
 import java.time.ZonedDateTime
@@ -90,7 +92,11 @@ fun HomeScreen(
             bottomInsetDp = insets.bottom.value,
             bottomGapDp = HomeMetrics.BOTTOM_GAP_DP,
         )
-        val visibleFavorites = vm.visibleFavorites
+        val marginalia = HomeModePolicy.showsMarginalia(vm.homeMode)
+        val visibleFavorites = HomeModePolicy.visibleFavorites(vm.homeMode, vm.visibleFavorites)
+        val marginaliaQuote = remember(now.toLocalDate(), vm.customQuotes) {
+            MarginaliaSelection.forDate(now.toLocalDate(), vm.customQuotes)
+        }
         val defaultHeader = LetteringPolicy.usesDefaultHeader(vm.clockStyle, vm.calendarStyle, lettering)
         val dispatchHeaderAction: (Boolean, Long) -> Unit = remember(vm) {
             { longPress, tapUptimeMs ->
@@ -100,7 +106,7 @@ fun HomeScreen(
                 }
             }
         }
-        val emptyFavoritesHint = vm.appsLoaded && vm.favorites.isEmpty()
+        val emptyFavoritesHint = !marginalia && vm.appsLoaded && vm.favorites.isEmpty()
         val headerWidthPx = with(density) {
             maxWidth.roundToPx() - startPad.roundToPx() - endPad.roundToPx()
         }.coerceAtLeast(1)
@@ -243,7 +249,18 @@ fun HomeScreen(
                         modifier = Modifier.padding(start = startPad, end = endPad, top = topPad),
                     )
                 }
-                if (!compactHeight) {
+                if (marginalia) {
+                    MarginaliaContent(
+                        quote = marginaliaQuote,
+                        look = look,
+                        lettering = lettering,
+                        compact = compactHeight,
+                        startPad = startPad,
+                        endPad = endPad,
+                        bottomInset = insets.bottom,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                } else if (!compactHeight) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         Column(
                             modifier = Modifier

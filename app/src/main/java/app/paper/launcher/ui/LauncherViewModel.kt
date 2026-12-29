@@ -51,7 +51,11 @@ import app.paper.launcher.core.FavoritesLoadRetry
 import app.paper.launcher.core.FavoritesReconciler
 import app.paper.launcher.core.FavoritesRepository
 import app.paper.launcher.core.HeaderTapGuard
+import app.paper.launcher.core.HomeMode
 import app.paper.launcher.core.LetteringStyle
+import app.paper.launcher.core.MarginaliaQuote
+import app.paper.launcher.core.MarginaliaQuoteCodec
+import app.paper.launcher.core.MarginaliaQuotes
 import app.paper.launcher.core.Motion
 import app.paper.launcher.core.OrderedQueryGate
 import app.paper.launcher.core.PendingRoleRequestResult
@@ -99,6 +103,8 @@ private data class StartupInfo(
     val clock: ClockStyle,
     val calendar: CalendarStyle,
     val lettering: LetteringStyle,
+    val homeMode: HomeMode,
+    val customQuotes: List<MarginaliaQuote>,
     val mainUserSerial: Long,
     val animatorScale: Float,
     val chooseHomeSettingsHint: Boolean,
@@ -123,6 +129,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var calendarStyle by mutableStateOf(CalendarStyle.DEFAULT)
         private set
     var letteringStyle by mutableStateOf(LetteringStyle.DEFAULT)
+        private set
+    var homeMode by mutableStateOf(HomeMode.DEFAULT)
+        private set
+    var customQuotes by mutableStateOf<List<MarginaliaQuote>>(emptyList())
         private set
     var activityResumed by mutableStateOf(false)
         private set
@@ -199,6 +209,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var clockChosen = false
     private var calendarChosen = false
     private var letteringChosen = false
+    private var homeModeChosen = false
+    private var customQuotesChosen = false
     private var settledCheckJob: Job? = null
     private var lastFullCheckElapsedRealtimeMs: Long? = null
     private var fullGrouping: AppListGrouping = AppListGrouping.EMPTY
@@ -303,12 +315,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val storedLettering = LetteringStyle.fromStored(
                 runCatching { prefs.getString(KEY_LETTERING, null) }.getOrNull()
             )
+            val storedHomeMode = HomeMode.fromStored(
+                runCatching { prefs.getString(KEY_HOME_MODE, null) }.getOrNull()
+            )
+            val storedCustomQuotes = runCatching {
+                MarginaliaQuoteCodec.decode(prefs.getString(KEY_CUSTOM_QUOTES, null))
+            }.getOrDefault(emptyList())
             val serial = repo.mainUserSerial()
             val scale = runCatching {
                 Settings.Global.getFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             }.getOrDefault(1f)
             val chooseHint = runCatching { prefs.getBoolean(KEY_CHOOSE_HOME_SETTINGS, false) }.getOrDefault(false)
-            StartupInfo(storedStyle, storedClock, storedCalendar, storedLettering, serial, scale, chooseHint)
+            StartupInfo(
+                storedStyle, storedClock, storedCalendar, storedLettering,
+                storedHomeMode, storedCustomQuotes, serial, scale, chooseHint,
+            )
         }
         if (!styleChosen) {
             val resolved = StoredChoicePolicy.resolve(style, startup.style, styleChosen)
@@ -325,6 +346,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (!letteringChosen) {
             val resolved = StoredChoicePolicy.resolve(letteringStyle, startup.lettering, letteringChosen)
             if (letteringStyle != resolved) letteringStyle = resolved
+        }
+        if (!homeModeChosen) {
+            val resolved = StoredChoicePolicy.resolve(homeMode, startup.homeMode, homeModeChosen)
+            if (homeMode != resolved) homeMode = resolved
+        }
+        if (!customQuotesChosen) {
+            val resolved = StoredChoicePolicy.resolve(customQuotes, startup.customQuotes, customQuotesChosen)
+            if (customQuotes != resolved) customQuotes = resolved
         }
         if (mainUserSerial != startup.mainUserSerial) mainUserSerial = startup.mainUserSerial
         val motionReduced = Motion.effectiveDuration(startup.animatorScale) == 0
@@ -909,6 +938,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         persistSetting(KEY_LETTERING, newStyle.stored)
     }
 
+    /** Switching home mode never touches the saved favorites list. */
+    fun updateHomeMode(newMode: HomeMode) {
+        homeModeChosen = true
+        if (homeMode != newMode) homeMode = newMode
+        persistSetting(KEY_HOME_MODE, newMode.stored)
+    }
+
+    fun addCustomQuote(text: String, attribution: String?): Boolean {
+        val quote = MarginaliaQuotes.normalize(text, attribution) ?: return false
+        customQuotesChosen = true
+        val newList = customQuotes + quote
+        customQuotes = newList
+        persistSetting(KEY_CUSTOM_QUOTES, MarginaliaQuoteCodec.encode(newList))
+        return true
+    }
+
+    fun removeCustomQuote(index: Int) {
+        if (index !in customQuotes.indices) return
+        customQuotesChosen = true
+        val newList = MarginaliaQuotes.removeAt(customQuotes, index)
+        customQuotes = newList
+        persistSetting(KEY_CUSTOM_QUOTES, MarginaliaQuoteCodec.encode(newList))
+    }
+
     private fun persistSetting(key: String, value: Any) {
         settingsBuffer.put(key, value)
         startSettingsWriterIfNeeded()
@@ -1361,6 +1414,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         const val KEY_CLOCK = "clock"
         const val KEY_CALENDAR = "calendar"
         const val KEY_LETTERING = "lettering"
+        const val KEY_HOME_MODE = "home_mode"
+        const val KEY_CUSTOM_QUOTES = "custom_quotes"
         const val KEY_CHOOSE_HOME_SETTINGS = "choose_home_settings"
         const val EXTRA_USER_HANDLE = "android.intent.extra.user_handle"
     }
