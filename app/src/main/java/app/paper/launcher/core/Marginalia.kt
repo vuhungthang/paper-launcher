@@ -34,17 +34,81 @@ data class MarginaliaQuote(
 )
 
 object MarginaliaQuotes {
-    /** Returns a trimmed quote, or null when the text is blank. Blank attribution becomes null. */
+    // Add-time limits, consistent with the decoder caps below: anything accepted here
+    // always round-trips through storage without silent loss.
+    const val MAX_CUSTOM_QUOTES = 500
+    const val MAX_QUOTE_CHARS = 1_000
+    const val MAX_ATTRIBUTION_CHARS = 200
+    const val MAX_ENCODED_CHARS = 500_000
+
+    enum class AddError(val message: String) {
+        BLANK("Write a quote first."),
+        TOO_MANY_QUOTES("Custom quotes are full (500). Delete one to add another."),
+        TEXT_TOO_LONG("That quote is too long (1000 characters max). Shorten it and try again."),
+        ATTRIBUTION_TOO_LONG("Attribution can be up to 200 characters."),
+        STORE_TOO_LARGE("Your saved quotes are full. Delete one or shorten a quote to add another."),
+    }
+
+    sealed interface AddOutcome {
+        data class Added(val quotes: List<MarginaliaQuote>) : AddOutcome
+        data class Rejected(val error: AddError) : AddOutcome
+    }
+
+    /** True when [text] holds at least one visible character (not whitespace/format/control only). */
+    fun hasVisibleText(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val type = Character.getType(codePoint)
+            if (!Character.isWhitespace(codePoint) &&
+                type != Character.FORMAT.toInt() &&
+                type != Character.CONTROL.toInt()
+            ) {
+                return true
+            }
+            index += Character.charCount(codePoint)
+        }
+        return false
+    }
+
+    /** Returns a trimmed quote, or null when the text has no visible characters. */
     fun normalize(text: String, attribution: String?): MarginaliaQuote? {
         val cleanText = text.trim()
-        if (cleanText.isEmpty()) return null
-        val cleanAttribution = attribution?.trim()?.takeIf { it.isNotEmpty() }
+        if (!hasVisibleText(cleanText)) return null
+        val cleanAttribution = attribution?.trim()?.takeIf { hasVisibleText(it) }
         return MarginaliaQuote(text = cleanText, attribution = cleanAttribution)
+    }
+
+    /**
+     * Validates and appends a custom quote under the storage limits above, so no
+     * accepted quote can be dropped on restart. Rejections carry a quiet message.
+     */
+    fun addQuote(
+        existing: List<MarginaliaQuote>,
+        text: String,
+        attribution: String?,
+    ): AddOutcome {
+        val quote = normalize(text, attribution)
+            ?: return AddOutcome.Rejected(AddError.BLANK)
+        if (existing.size >= MAX_CUSTOM_QUOTES) {
+            return AddOutcome.Rejected(AddError.TOO_MANY_QUOTES)
+        }
+        if (quote.text.length > MAX_QUOTE_CHARS) {
+            return AddOutcome.Rejected(AddError.TEXT_TOO_LONG)
+        }
+        if ((quote.attribution?.length ?: 0) > MAX_ATTRIBUTION_CHARS) {
+            return AddOutcome.Rejected(AddError.ATTRIBUTION_TOO_LONG)
+        }
+        val candidate = existing + quote
+        if (MarginaliaQuoteCodec.encode(candidate).length > MAX_ENCODED_CHARS) {
+            return AddOutcome.Rejected(AddError.STORE_TOO_LARGE)
+        }
+        return AddOutcome.Added(candidate)
     }
 
     /** Attribution as shown on the home screen: trimmed, or null so no blank line is rendered. */
     fun attributionForDisplay(quote: MarginaliaQuote): String? =
-        quote.attribution?.trim()?.takeIf { it.isNotEmpty() }
+        quote.attribution?.trim()?.takeIf { hasVisibleText(it) }
 
     /** Removes exactly the occurrence at [index], so duplicate texts delete one at a time. */
     fun removeAt(quotes: List<MarginaliaQuote>, index: Int): List<MarginaliaQuote> =
@@ -56,15 +120,15 @@ object MarginaliaQuotes {
         MarginaliaQuote("We suffer more often in imagination than in reality.", "Seneca"),
         MarginaliaQuote("Nature does not hurry, yet everything is accomplished.", "Laozi"),
         MarginaliaQuote("It is not things that upset us, but our opinions about things.", "Epictetus"),
-        MarginaliaQuote("He who has a why to live can bear almost any how.", "Friedrich Nietzsche"),
-        MarginaliaQuote("That which does not kill us makes us stronger.", "Friedrich Nietzsche"),
+        MarginaliaQuote("He who has a why to live for can bear almost any how.", "Friedrich Nietzsche"),
+        MarginaliaQuote("And those who were seen dancing were thought to be insane by those who could not hear the music.", "Friedrich Nietzsche"),
         MarginaliaQuote("The unexamined life is not worth living.", "Socrates"),
-        MarginaliaQuote("The only true wisdom is in knowing you know nothing.", "Socrates"),
+        MarginaliaQuote("Death is nothing to us, since when we exist death is not present, and when death is present then we do not exist.", "Epicurus"),
         MarginaliaQuote("Happiness depends upon ourselves.", "Aristotle"),
-        MarginaliaQuote("Knowing yourself is the beginning of all wisdom.", "Aristotle"),
+        MarginaliaQuote("All men by nature desire to know.", "Aristotle"),
         MarginaliaQuote("No man ever steps in the same river twice.", "Heraclitus"),
-        MarginaliaQuote("Everything has beauty, but not everyone sees it.", "Confucius"),
-        MarginaliaQuote("What we think, we become.", "Buddha"),
+        MarginaliaQuote("All happy families are alike; each unhappy family is unhappy in its own way.", "Leo Tolstoy"),
+        MarginaliaQuote("I am no bird; and no net ensnares me.", "Charlotte Brontë"),
         MarginaliaQuote("Simplify, simplify.", "Henry David Thoreau"),
         MarginaliaQuote("The mass of men lead lives of quiet desperation.", "Henry David Thoreau"),
         MarginaliaQuote("Trust thyself: every heart vibrates to that iron string.", "Ralph Waldo Emerson"),
@@ -83,19 +147,19 @@ object MarginaliaQuotes {
         MarginaliaQuote("No man is an island entire of itself.", "John Donne"),
         MarginaliaQuote("A thing of beauty is a joy for ever.", "John Keats"),
         MarginaliaQuote("If winter comes, can spring be far behind?", "Percy Bysshe Shelley"),
-        MarginaliaQuote("Even the darkest night will end and the sun will rise.", "Victor Hugo"),
+        MarginaliaQuote("I declare after all there is no enjoyment like reading!", "Jane Austen"),
         MarginaliaQuote("What is essential is invisible to the eye.", "Antoine de Saint-Exupéry"),
-        MarginaliaQuote("And now that you don't have to be perfect, you can be good.", "John Steinbeck"),
+        MarginaliaQuote("A sad soul can kill you quicker than a germ.", "John Steinbeck"),
         MarginaliaQuote("So we beat on, boats against the current, borne back ceaselessly into the past.", "F. Scott Fitzgerald"),
         MarginaliaQuote("If there is no struggle, there is no progress.", "Frederick Douglass"),
-        MarginaliaQuote("Once you learn to read, you will be forever free.", "Frederick Douglass"),
+        MarginaliaQuote("The problem of the twentieth century is the problem of the color line.", "W. E. B. Du Bois"),
         MarginaliaQuote("Not everything that is faced can be changed, but nothing can be changed until it is faced.", "James Baldwin"),
-        MarginaliaQuote("The wound is the place where the Light enters you.", "Rumi"),
-        MarginaliaQuote("Wherever you stand, be the soul of that place.", "Rumi"),
+        MarginaliaQuote("If the doors of perception were cleansed every thing would appear to man as it is, infinite.", "William Blake"),
+        MarginaliaQuote("The world is too much with us.", "William Wordsworth"),
         MarginaliaQuote("Work is love made visible.", "Kahlil Gibran"),
         MarginaliaQuote("Faith is the bird that feels the light and sings when the dawn is still dark.", "Rabindranath Tagore"),
         MarginaliaQuote("Do not seek to follow in the footsteps of the wise. Seek what they sought.", "Matsuo Basho"),
-        MarginaliaQuote("Fortune favors the bold.", "Virgil"),
+        MarginaliaQuote("Someday, perhaps, it will be pleasing to remember even these things.", "Virgil"),
         MarginaliaQuote("Difficulties strengthen the mind, as labor does the body.", "Seneca"),
         MarginaliaQuote("The soul becomes dyed with the color of its thoughts.", "Marcus Aurelius"),
         MarginaliaQuote("First say to yourself what you would be; and then do what you have to do.", "Epictetus"),
@@ -103,13 +167,13 @@ object MarginaliaQuotes {
         MarginaliaQuote("Life can only be understood backwards; but it must be lived forwards.", "Søren Kierkegaard"),
         MarginaliaQuote("Not all those who wander are lost.", "J.R.R. Tolkien"),
         MarginaliaQuote("A classic is a book that has never finished saying what it has to say.", "Italo Calvino"),
-        MarginaliaQuote("Whoever is happy will make others happy too.", "Anne Frank"),
+        MarginaliaQuote("To be rooted is perhaps the most important and least recognized need of the human soul.", "Simone Weil"),
         MarginaliaQuote("The world breaks everyone, and afterward, many are strong at the broken places.", "Ernest Hemingway"),
-        MarginaliaQuote("Wise men speak because they have something to say; fools because they have to say something.", "Plato"),
-        MarginaliaQuote("The soul would have no rainbow if the eyes had no tears."),
-        MarginaliaQuote("Fall seven times and stand up eight.", "Japanese proverb"),
+        MarginaliaQuote("Philosophy begins in wonder.", "Plato"),
+        MarginaliaQuote("Earth's the right place for love: I don't know where it's likely to go better.", "Robert Frost"),
+        MarginaliaQuote("An old pond. A frog jumps in. The sound of water.", "Matsuo Bashō"),
         MarginaliaQuote("The soil is the great connector of lives.", "Wendell Berry"),
-        MarginaliaQuote("A house without books is like a room without a soul.", "Cicero"),
+        MarginaliaQuote("Brevity is the sister of talent.", "Anton Chekhov"),
         MarginaliaQuote("If I have seen further it is by standing on the shoulders of giants.", "Isaac Newton"),
     )
 }
@@ -144,7 +208,10 @@ object MarginaliaSelection {
 }
 
 object MarginaliaLayoutPolicy {
-    const val MAX_QUOTE_LINES = 8
+    const val MAX_QUOTE_LINES = 6
+
+    /** Fraction of the below-header area the quote+attribution block may occupy. */
+    const val QUOTE_HEIGHT_FRACTION = 0.40f
 
     /**
      * Line budget for the quote inside its capped block, reserving room for the
@@ -188,7 +255,7 @@ object MarginaliaQuoteCodec {
 
     /** Recovery bound for corrupt/hostile stored values: beyond this, fall back to built-ins. */
     const val MAX_STORED_CHARS = 1_000_000
-    const val MAX_DECODED_QUOTES = 500
+    const val MAX_DECODED_QUOTES = MarginaliaQuotes.MAX_CUSTOM_QUOTES
 
     fun encode(quotes: List<MarginaliaQuote>): String = buildString {
         append(HEADER).append('\n')

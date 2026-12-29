@@ -945,14 +945,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         persistSetting(KEY_HOME_MODE, newMode.stored)
     }
 
-    fun addCustomQuote(text: String, attribution: String?): Boolean {
-        val quote = MarginaliaQuotes.normalize(text, attribution) ?: return false
-        customQuotesChosen = true
-        val newList = customQuotes + quote
-        customQuotes = newList
-        persistSetting(KEY_CUSTOM_QUOTES, MarginaliaQuoteCodec.encode(newList))
-        return true
-    }
+    fun addCustomQuote(text: String, attribution: String?): Boolean =
+        when (val outcome = MarginaliaQuotes.addQuote(customQuotes, text, attribution)) {
+            is MarginaliaQuotes.AddOutcome.Added -> {
+                customQuotesChosen = true
+                customQuotes = outcome.quotes
+                persistSetting(KEY_CUSTOM_QUOTES, MarginaliaQuoteCodec.encode(outcome.quotes))
+                true
+            }
+
+            is MarginaliaQuotes.AddOutcome.Rejected -> {
+                showMessage(outcome.error.message)
+                false
+            }
+        }
 
     fun removeCustomQuote(index: Int) {
         if (index !in customQuotes.indices) return

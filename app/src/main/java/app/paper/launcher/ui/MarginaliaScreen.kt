@@ -45,7 +45,7 @@ fun MarginaliaContent(
     // edge-alphabet, header tap/long-press and Back/Home gestures everywhere.
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val quoteMaxHeight = (maxHeight * 0.45f).coerceAtLeast(0.dp)
+        val quoteMaxHeight = (maxHeight * MarginaliaLayoutPolicy.QUOTE_HEIGHT_FRACTION).coerceAtLeast(0.dp)
         val quoteStyle = marginaliaQuoteStyle(look, lettering, quote.text, compact)
         val attributionStyle = marginaliaAttributionStyle(look, compact)
         val attribution = MarginaliaQuotes.attributionForDisplay(quote)

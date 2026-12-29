@@ -126,6 +126,34 @@ class MarginaliaBuiltInQuotesTest {
         }
         assertEquals(quotes.size, quotes.distinct().size)
     }
+
+    @Test
+    fun builtInCorpusHasNoMotivationalMaximsOrFlaggedDoubtfulLines() {
+        val banned = listOf(
+            "does not kill us makes us stronger",
+            "Fortune favors the bold",
+            "Fall seven times",
+            "What we think, we become",
+            "darkest night will end",
+            "you don't have to be perfect",
+            "forever free",
+            "The wound is the place where the Light enters you",
+            "Wherever you stand, be the soul of that place",
+            "house without books is like a room without a soul",
+            "Wise men speak because they have something to say",
+            "Whoever is happy will make others happy too",
+            "soul would have no rainbow",
+            "Everything has beauty, but not everyone sees it",
+        )
+        for (quote in MarginaliaQuotes.BUILT_IN) {
+            for (phrase in banned) {
+                assertTrue("flagged phrase '$phrase' in: ${quote.text}", !quote.text.contains(phrase))
+            }
+            assertTrue("doubtful attribution in: ${quote.text}", quote.attribution != "Japanese proverb")
+            assertTrue(quote.attribution != "Buddha")
+            assertTrue(quote.attribution != "Virgil" || !quote.text.contains("Fortune"))
+        }
+    }
 }
 
 class MarginaliaQuoteEditingTest {
@@ -201,14 +229,16 @@ class MarginaliaQuoteEditingTest {
 
     @Test
     fun quoteLineBudgetShrinksAtLargeFontScaleAndReservesAttribution() {
-        // ~38dp lines at 200% scale in a 330dp capped block: 8 lines without attribution.
+        // ~38dp lines in a 330dp capped block: capped at MAX_QUOTE_LINES without attribution.
         assertEquals(
-            8,
+            MarginaliaLayoutPolicy.MAX_QUOTE_LINES,
             MarginaliaLayoutPolicy.quoteMaxLines(
                 availableHeightDp = 330f,
                 quoteLineHeightDp = 38f,
             ),
         )
+        assertEquals(6, MarginaliaLayoutPolicy.MAX_QUOTE_LINES)
+        assertEquals(0.40f, MarginaliaLayoutPolicy.QUOTE_HEIGHT_FRACTION, 0.001f)
         assertEquals(
             4,
             MarginaliaLayoutPolicy.quoteMaxLines(
@@ -229,6 +259,92 @@ class MarginaliaQuoteEditingTest {
             1,
             MarginaliaLayoutPolicy.quoteMaxLines(availableHeightDp = 0f, quoteLineHeightDp = 38f),
         )
+    }
+
+    @Test
+    fun standardScreenQuoteBlockStaysAboveBottomThird() {
+        // DG repro: 412x915.6dp Mono screen, ~38.4dp quote lines (30sp x 1.28), attribution
+        // 16sp x 1.14 line plus 14dp gap reserved. The old 0.45/8-line budget allowed 7 lines.
+        val remainingDp = 671.6f
+        val available = remainingDp * MarginaliaLayoutPolicy.QUOTE_HEIGHT_FRACTION
+        val lineHeightDp = 38.4f
+        val attributionReservedDp = 18.2f + 14f
+        val lines = MarginaliaLayoutPolicy.quoteMaxLines(
+            availableHeightDp = available,
+            quoteLineHeightDp = lineHeightDp,
+            attributionReservedDp = attributionReservedDp,
+        )
+        assertEquals(6, lines)
+        val blockHeightDp = lines * lineHeightDp + attributionReservedDp
+        assertTrue(blockHeightDp <= available)
+        // At 200% font scale the line budget shrinks instead of overflowing.
+        assertTrue(
+            MarginaliaLayoutPolicy.quoteMaxLines(
+                availableHeightDp = available,
+                quoteLineHeightDp = lineHeightDp * 2f,
+                attributionReservedDp = attributionReservedDp * 2f,
+            ) < lines,
+        )
+    }
+
+    @Test
+    fun zeroWidthAndFormatOnlyInputIsRejected() {
+        assertNull(MarginaliaQuotes.normalize("\u200B", null))
+        assertNull(MarginaliaQuotes.normalize("\uFEFF", null))
+        assertNull(MarginaliaQuotes.normalize(" \u200B\u200D\u2060 ", "Author"))
+        assertEquals(
+            MarginaliaQuote("A quiet sentence."),
+            MarginaliaQuotes.normalize("A quiet sentence.", "\u200B"),
+        )
+        assertNull(MarginaliaQuotes.attributionForDisplay(MarginaliaQuote("Text.", "\uFEFF")))
+        assertTrue(!MarginaliaQuotes.hasVisibleText("\u200B\uFEFF"))
+        assertTrue(MarginaliaQuotes.hasVisibleText("x"))
+        // An emoji joined by zero-width joiners is still visible text.
+        assertTrue(MarginaliaQuotes.hasVisibleText("👨‍👩‍👧"))
+        assertEquals(
+            MarginaliaQuotes.AddOutcome.Rejected(MarginaliaQuotes.AddError.BLANK),
+            MarginaliaQuotes.addQuote(emptyList(), "\u200B", null),
+        )
+    }
+
+    @Test
+    fun addQuoteEnforcesLimitsAndAcceptedQuotesAlwaysRoundTrip() {
+        // Per-field limits.
+        assertEquals(
+            MarginaliaQuotes.AddOutcome.Rejected(MarginaliaQuotes.AddError.TEXT_TOO_LONG),
+            MarginaliaQuotes.addQuote(emptyList(), "x".repeat(1_001), null),
+        )
+        assertEquals(
+            MarginaliaQuotes.AddOutcome.Rejected(MarginaliaQuotes.AddError.ATTRIBUTION_TOO_LONG),
+            MarginaliaQuotes.addQuote(emptyList(), "Short.", "a".repeat(201)),
+        )
+        // Count limit: 500 accepted, the 501st rejected (previously silently dropped on restart).
+        var customs = emptyList<MarginaliaQuote>()
+        repeat(MarginaliaQuotes.MAX_CUSTOM_QUOTES) { index ->
+            val outcome = MarginaliaQuotes.addQuote(customs, "Passage $index.", null)
+            assertTrue(outcome is MarginaliaQuotes.AddOutcome.Added)
+            customs = (outcome as MarginaliaQuotes.AddOutcome.Added).quotes
+        }
+        assertEquals(500, customs.size)
+        assertEquals(customs, MarginaliaQuoteCodec.decode(MarginaliaQuoteCodec.encode(customs)))
+        assertEquals(
+            MarginaliaQuotes.AddOutcome.Rejected(MarginaliaQuotes.AddError.TOO_MANY_QUOTES),
+            MarginaliaQuotes.addQuote(customs, "One too many.", null),
+        )
+        // Total encoded-size limit: fill with maximum-length quotes until rejected, and
+        // every accepted list must round-trip whole (never exceed the decoder cap).
+        var longCustoms = emptyList<MarginaliaQuote>()
+        val longText = "y".repeat(MarginaliaQuotes.MAX_QUOTE_CHARS)
+        var rejection: MarginaliaQuotes.AddOutcome? = null
+        while (rejection == null) {
+            when (val outcome = MarginaliaQuotes.addQuote(longCustoms, longText, null)) {
+                is MarginaliaQuotes.AddOutcome.Added -> longCustoms = outcome.quotes
+                is MarginaliaQuotes.AddOutcome.Rejected -> rejection = outcome
+            }
+        }
+        assertTrue(longCustoms.isNotEmpty())
+        assertTrue(MarginaliaQuoteCodec.encode(longCustoms).length <= MarginaliaQuoteCodec.MAX_STORED_CHARS)
+        assertEquals(longCustoms, MarginaliaQuoteCodec.decode(MarginaliaQuoteCodec.encode(longCustoms)))
     }
 
     @Test

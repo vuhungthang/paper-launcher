@@ -64,6 +64,7 @@ import app.paper.launcher.core.LetteringPolicy
 import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.ListLayoutPolicy
+import app.paper.launcher.core.MarginaliaQuotes
 import app.paper.launcher.core.ListScreenKind
 import app.paper.launcher.core.OverlayInsets
 import app.paper.launcher.core.QueryScrollTracker
@@ -318,7 +319,7 @@ private fun MarginaliaQuotesEditor(vm: LauncherViewModel, look: PaperLook) {
     TextAction(
         text = "Add quote",
         look = look,
-        enabled = quoteText.isNotBlank(),
+        enabled = MarginaliaQuotes.hasVisibleText(quoteText),
     ) {
         if (vm.addCustomQuote(quoteText, attributionText)) {
             quoteText = ""
