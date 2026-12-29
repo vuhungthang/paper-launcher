@@ -116,7 +116,10 @@ private fun marginaliaQuoteStyle(
     compact: Boolean,
 ): TextStyle {
     if (look.mono) {
-        val size = if (compact) 25f else 30f
+        // 27sp rather than 30sp: at 30sp the longest Vietnamese built-ins wrap to
+        // 6 lines but the bottom-third budget only allows 5; at 27sp the budget
+        // is 6 lines and every built-in fits (see MarginaliaBuiltInFitTest).
+        val size = if (compact) 25f else 27f
         return TextStyle(
             fontFamily = PaperFonts.Newsreader,
             fontWeight = FontWeight(400),
@@ -129,7 +132,10 @@ private fun marginaliaQuoteStyle(
     val hand = MarginaliaPaperLettering.forQuote(lettering, quoteText)
     if (hand == LetteringStyle.PRINT) {
         // No handwriting font can set this text; keep it clean serif in Paper style.
-        val size = if (compact) 24f else 28f
+        // 24sp base rather than 28sp: at 28sp the longest Vietnamese built-ins
+        // overflow Dancing's derived 4-line budget; at 24sp every built-in fits
+        // its resolved font's budget (see MarginaliaBuiltInFitTest).
+        val size = 24f
         return TextStyle(
             fontFamily = PaperFonts.Newsreader,
             fontWeight = FontWeight(400),
@@ -141,7 +147,8 @@ private fun marginaliaQuoteStyle(
     return PaperType.lettering(
         look = look,
         style = hand,
-        size = if (compact) 24f else 28f,
+        // 24sp base in both cases: see the PRINT branch above.
+        size = 24f,
         weight = 400,
         role = LetteringRole.WORD,
     )

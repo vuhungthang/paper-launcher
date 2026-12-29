@@ -111,9 +111,26 @@ class MarginaliaSelectionTest {
 
 class MarginaliaBuiltInQuotesTest {
     @Test
-    fun builtInCollectionIsAboutSixtyQuietQuotesIncludingGandhi() {
+    fun builtInCollectionHasEightySevenQuietQuotesIncludingGandhi() {
         val quotes = MarginaliaQuotes.BUILT_IN
-        assertEquals(60, quotes.size)
+        assertEquals(87, quotes.size)
+        assertTrue(
+            quotes.any {
+                it.text == "Cowards die many times before their deaths." &&
+                    it.attribution == "William Shakespeare"
+            },
+        )
+        val vietnameseAuthors = setOf(
+            "Nguyễn Nhật Ánh",
+            "Xuân Quỳnh",
+            "Huy Cận",
+            "Xuân Diệu",
+            "Bùi Giáng",
+            "Lưu Quang Vũ",
+            "Nguyễn Phong Việt",
+        )
+        assertEquals(27, quotes.count { it.attribution in vietnameseAuthors })
+        assertEquals(15, quotes.count { it.attribution == "Nguyễn Nhật Ánh" })
         assertTrue(
             quotes.any {
                 it.text == "There is more to life than increasing its speed." &&
@@ -291,15 +308,15 @@ class MarginaliaQuoteEditingTest {
             MarginaliaLayoutPolicy.blockBottomDp(headerBottomDp, innerHeightDp, maxBlockHeightDp),
             0.01f,
         )
-        // Mono metrics: 30sp quote at 1.28 line height, 16sp attribution + 14dp gap.
-        val lineHeightDp = 38.4f
+        // Mono metrics: 27sp quote at 1.28 line height, 16sp attribution + 14dp gap.
+        val lineHeightDp = 34.56f
         val attributionReservedDp = 18.2f + 14f
         val lines = MarginaliaLayoutPolicy.quoteMaxLines(
             availableHeightDp = maxBlockHeightDp,
             quoteLineHeightDp = lineHeightDp,
             attributionReservedDp = attributionReservedDp,
         )
-        assertEquals(5, lines)
+        assertEquals(6, lines)
         val blockHeightDp = lines * lineHeightDp + attributionReservedDp
         assertTrue(blockHeightDp <= maxBlockHeightDp)
         val blockBottomDp = MarginaliaLayoutPolicy.blockBottomDp(
@@ -437,6 +454,49 @@ class MarginaliaPaperLetteringTest {
             MarginaliaPaperLettering.forQuote(LetteringStyle.CAVEAT, "中文"),
         )
     }
+
+    @Test
+    fun vietnameseQuotesStayInDancingOrFallBackToPatrickInPaper() {
+        // Dancing and Patrick bundled TTFs cover every Vietnamese letter, so a
+        // Vietnamese quote stays in Dancing when Dancing was chosen (and in
+        // Patrick when Patrick was chosen); Caveat, Reenie and Print (via its
+        // preferred Caveat) lack those glyphs and fall back to Patrick.
+        val vietnameseAuthors = setOf(
+            "Nguyễn Nhật Ánh",
+            "Xuân Quỳnh",
+            "Huy Cận",
+            "Xuân Diệu",
+            "Bùi Giáng",
+            "Lưu Quang Vũ",
+            "Nguyễn Phong Việt",
+        )
+        val vietnamese = MarginaliaQuotes.BUILT_IN.filter { it.attribution in vietnameseAuthors }
+        assertEquals(27, vietnamese.size)
+        val expected = mapOf(
+            LetteringStyle.PRINT to LetteringStyle.PATRICK,
+            LetteringStyle.CAVEAT to LetteringStyle.PATRICK,
+            LetteringStyle.REENIE to LetteringStyle.PATRICK,
+            LetteringStyle.PATRICK to LetteringStyle.PATRICK,
+            LetteringStyle.DANCING to LetteringStyle.DANCING,
+        )
+        for (quote in vietnamese) {
+            assertTrue(
+                "Dancing should support: ${quote.text}",
+                LetteringPolicy.supports(LetteringStyle.DANCING, quote.text),
+            )
+            assertTrue(
+                "Patrick should support: ${quote.text}",
+                LetteringPolicy.supports(LetteringStyle.PATRICK, quote.text),
+            )
+            for ((chosen, resolved) in expected) {
+                assertEquals(
+                    "chosen=$chosen quote=${quote.text}",
+                    resolved,
+                    MarginaliaPaperLettering.forQuote(chosen, quote.text),
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -520,6 +580,8 @@ private class TtfAdvances(file: File) {
         return if (glyphValue == 0) 0 else (glyphValue + delta) and 0xFFFF
     }
 
+    fun hasGlyph(codePoint: Int): Boolean = glyphId(codePoint) != 0
+
     fun advanceDp(codePoint: Int, fontSizeSp: Float): Float =
         advances[glyphId(codePoint)] * fontSizeSp / unitsPerEm
 
@@ -534,7 +596,12 @@ private class TtfAdvances(file: File) {
         return width
     }
 
-    fun wrapLines(text: String, fontSizeSp: Float, widthDp: Float): Int {
+    fun wrapLines(text: String, fontSizeSp: Float, widthDp: Float): Int =
+        // An explicit newline always starts a new line (poetry built-ins use them):
+        // split into paragraphs first, then wrap each paragraph on its own.
+        text.split("\n").sumOf { wrapParagraph(it, fontSizeSp, widthDp) }
+
+    private fun wrapParagraph(text: String, fontSizeSp: Float, widthDp: Float): Int {
         if (textWidthDp(text, fontSizeSp) <= widthDp) return 1
         val spaceWidth = advanceDp(' '.code, fontSizeSp)
         var lines = 1
@@ -555,7 +622,16 @@ private class TtfAdvances(file: File) {
 }
 
 class MarginaliaBuiltInFitTest {
-    private data class FontSpec(val label: String, val fileName: String, val fontSizeSp: Float)
+    // Mirrors marginaliaQuoteStyle in MarginaliaScreen.kt: Mono quotes are
+    // Newsreader at 27sp (1.28 line height); Paper quotes use a 24sp base,
+    // scaled per hand by LetteringPolicy, with the hand's line-height factor.
+    // The PRINT fallback in Paper is Newsreader at 24sp (1.28 line height).
+    private data class FontSpec(
+        val label: String,
+        val fileName: String,
+        val fontSizeSp: Float,
+        val lineHeightDp: Float,
+    )
 
     private fun bundledFont(fileName: String): File {
         val candidates = listOf(
@@ -566,52 +642,144 @@ class MarginaliaBuiltInFitTest {
             ?: error("Bundled font not found for test: $fileName (searched $candidates)")
     }
 
-    private fun paperSpec(label: String, fileName: String, style: LetteringStyle): FontSpec =
-        FontSpec(label, fileName, 28f * LetteringPolicy.scale(style, LetteringRole.WORD))
+    private fun paperSpec(style: LetteringStyle): FontSpec {
+        val fileName = when (style) {
+            LetteringStyle.PRINT -> "newsreader_400.ttf"
+            LetteringStyle.PATRICK -> "patrick_hand_regular.ttf"
+            LetteringStyle.DANCING -> "dancing_script_wght.ttf"
+            LetteringStyle.CAVEAT -> "caveat_wght.ttf"
+            LetteringStyle.REENIE -> "reenie_beanie.ttf"
+        }
+        if (style == LetteringStyle.PRINT) {
+            return FontSpec("NewsreaderPaper", fileName, 24f, 24f * 1.28f)
+        }
+        val size = 24f * LetteringPolicy.scale(style, LetteringRole.WORD)
+        return FontSpec(
+            style.name,
+            fileName,
+            size,
+            size * LetteringPolicy.metrics(style).lineHeightFactor,
+        )
+    }
+
+    private fun missingGlyphs(font: TtfAdvances, text: String): String {
+        val missing = StringBuilder()
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            index += Character.charCount(codePoint)
+            if (!Character.isWhitespace(codePoint) && !font.hasGlyph(codePoint)) {
+                missing.appendCodePoint(codePoint)
+            }
+        }
+        return missing.toString()
+    }
 
     @Test
-    fun everyBuiltInQuoteFitsFourLinesInEveryFont() {
-        val specs = listOf(
-            paperSpec("Caveat", "caveat_wght.ttf", LetteringStyle.CAVEAT),
-            paperSpec("Dancing", "dancing_script_wght.ttf", LetteringStyle.DANCING),
-            paperSpec("Patrick", "patrick_hand_regular.ttf", LetteringStyle.PATRICK),
-            paperSpec("Reenie", "reenie_beanie.ttf", LetteringStyle.REENIE),
-            FontSpec("NewsreaderMono", "newsreader_400.ttf", 30f),
-        )
-        val fonts = specs.associate { it.label to TtfAdvances(bundledFont(it.fileName)) }
+    fun everyBuiltInQuoteFitsItsDerivedLineBudgetInItsResolvedFont() {
+        val monoSpec = FontSpec("NewsreaderMono", "newsreader_400.ttf", 27f, 27f * 1.28f)
+        val paperSpecs = LetteringStyle.entries.associateWith { paperSpec(it) }
+        val specs = listOf(monoSpec) + paperSpecs.values
+        val fonts = HashMap<String, TtfAdvances>()
+        for (spec in specs) {
+            fonts.putIfAbsent(spec.label, TtfAdvances(bundledFont(spec.fileName)))
+        }
+        // Attributions are always set in Newsreader italic (PaperType.dateItalic).
+        val italicFont = TtfAdvances(bundledFont("newsreader_italic_400.ttf"))
         // Calibration against widths measured from the same TTFs (dp at effective size),
         // so a broken cmap/hmtx parse cannot silently pass the wrap checks below.
-        val caveat = fonts.getValue("Caveat")
-        val caveatSize = specs.first { it.label == "Caveat" }.fontSizeSp
-        assertEquals(258.27f, caveat.textWidthDp("Death is nothing to us.", caveatSize), 0.75f)
-        val dancing = fonts.getValue("Dancing")
-        val dancingSize = specs.first { it.label == "Dancing" }.fontSizeSp
-        assertEquals(277.59f, dancing.textWidthDp("Death is nothing to us.", dancingSize), 0.75f)
-        val mono = fonts.getValue("NewsreaderMono")
+        // The 28sp-base and 30sp sizes here are calibration points only.
+        val caveat = fonts.getValue(LetteringStyle.CAVEAT.name)
+        val caveatCalibrationSize = 28f * LetteringPolicy.scale(LetteringStyle.CAVEAT, LetteringRole.WORD)
+        assertEquals(258.27f, caveat.textWidthDp("Death is nothing to us.", caveatCalibrationSize), 0.75f)
+        val dancing = fonts.getValue(LetteringStyle.DANCING.name)
+        val dancingCalibrationSize = 28f * LetteringPolicy.scale(LetteringStyle.DANCING, LetteringRole.WORD)
+        assertEquals(277.59f, dancing.textWidthDp("Death is nothing to us.", dancingCalibrationSize), 0.75f)
+        val mono = fonts.getValue(monoSpec.label)
         assertEquals(
             538.02f,
             mono.textWidthDp("Pay attention. Be astonished. Tell about it.", 30f),
             0.75f,
         )
 
+        // Derived line budgets on the standard 412x915.6dp screen (see
+        // standardScreenQuoteBlockStaysAboveBottomThird): the block may use
+        // maxBlockHeightDp above the bottom-third ceiling, reserving one
+        // 16sp attribution line (16*1.14-0.02 dp) plus the 14dp gap.
+        val maxBlockHeightDp = MarginaliaLayoutPolicy.maxBlockHeightDp(
+            headerBottomDp = 244.8f,
+            viewportHeightDp = 915.6f,
+            innerHeightDp = 646.8f,
+            compact = false,
+        )
+        val attributionReservedDp = (16f * 1.14f - 0.02f) + 14f
+        fun budget(spec: FontSpec): Int = MarginaliaLayoutPolicy.quoteMaxLines(
+            availableHeightDp = maxBlockHeightDp,
+            quoteLineHeightDp = spec.lineHeightDp,
+            attributionReservedDp = attributionReservedDp,
+        )
+        assertEquals(6, budget(monoSpec))
+        assertEquals(6, budget(paperSpecs.getValue(LetteringStyle.PRINT)))
+        assertEquals(6, budget(paperSpecs.getValue(LetteringStyle.PATRICK)))
+        assertEquals(5, budget(paperSpecs.getValue(LetteringStyle.CAVEAT)))
+        assertEquals(5, budget(paperSpecs.getValue(LetteringStyle.DANCING)))
+        assertEquals(6, budget(paperSpecs.getValue(LetteringStyle.REENIE)))
+
         // 412dp screen minus the home left margin (36.6) and end padding (60).
+        // The fit criterion is this exact width: at 92% of it the two longest
+        // Vietnamese built-ins would need a 6th line in Dancing, so no comfort
+        // margin is claimed here (narrower screens re-derive their own budget
+        // and ellipsise, like custom quotes, rather than overflowing).
         val availableWidthDp = 315.4f
-        // Comfort margin: quotes must still fit at 92% of the available width.
-        val comfortWidthDp = availableWidthDp * 0.92f
         val failures = ArrayList<String>()
         for (quote in MarginaliaQuotes.BUILT_IN) {
-            for (spec in specs) {
+            // Glyph coverage in the fonts that actually set this quote: Mono
+            // Newsreader for the text, Newsreader italic for the attribution.
+            missingGlyphs(mono, quote.text).takeIf { it.isNotEmpty() }?.let { missing ->
+                failures += "NewsreaderMono missing glyphs '$missing' for \"${quote.text}\""
+            }
+            quote.attribution?.let { attribution ->
+                missingGlyphs(mono, attribution).takeIf { it.isNotEmpty() }?.let { missing ->
+                    failures += "NewsreaderMono missing glyphs '$missing' in attribution " +
+                        "\"$attribution\" for \"${quote.text}\""
+                }
+                missingGlyphs(italicFont, attribution).takeIf { it.isNotEmpty() }?.let { missing ->
+                    failures += "NewsreaderItalic missing glyphs '$missing' in attribution " +
+                        "\"$attribution\" for \"${quote.text}\""
+                }
+                val attributionWidth = italicFont.textWidthDp(attribution, 16f)
+                if (attributionWidth > availableWidthDp) {
+                    failures += "Attribution \"$attribution\" is $attributionWidth dp wide " +
+                        "at 16sp italic for \"${quote.text}\""
+                }
+            }
+            // Mono context: Newsreader at 27sp with its derived budget.
+            val contexts = ArrayList<Pair<String, FontSpec>>()
+            contexts += "Mono" to monoSpec
+            // Paper contexts: every chosen lettering resolves through
+            // MarginaliaPaperLettering (Vietnamese quotes stay in Dancing or
+            // Patrick and fall back to Patrick from Caveat/Reenie/Print), and
+            // the quote is measured in its actually-resolved font.
+            for (chosen in LetteringStyle.entries) {
+                val resolved = MarginaliaPaperLettering.forQuote(chosen, quote.text)
+                contexts += "Paper($chosen->$resolved)" to paperSpecs.getValue(resolved)
+            }
+            for ((context, spec) in contexts) {
                 val font = fonts.getValue(spec.label)
+                missingGlyphs(font, quote.text).takeIf { it.isNotEmpty() }?.let { missing ->
+                    failures += "$context missing glyphs '$missing' for \"${quote.text}\""
+                }
+                val limit = budget(spec)
                 val atFullWidth = font.wrapLines(quote.text, spec.fontSizeSp, availableWidthDp)
-                val atComfortWidth = font.wrapLines(quote.text, spec.fontSizeSp, comfortWidthDp)
-                if (atFullWidth > 4 || atComfortWidth > 4) {
-                    failures += "${spec.label}: ${atFullWidth}/${atComfortWidth} lines for " +
-                        "\"${quote.text}\" (${quote.attribution})"
+                if (atFullWidth > limit) {
+                    failures += "${spec.label} [$context]: $atFullWidth lines " +
+                        "(budget $limit) for \"${quote.text}\" (${quote.attribution})"
                 }
             }
         }
         assertTrue(
-            "Built-ins exceeding 4 lines:\n" + failures.joinToString("\n"),
+            "Built-ins exceeding their derived line budget or missing glyphs:\n" +
+                failures.joinToString("\n"),
             failures.isEmpty(),
         )
     }

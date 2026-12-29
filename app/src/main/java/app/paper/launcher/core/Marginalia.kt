@@ -149,7 +149,7 @@ object MarginaliaQuotes {
         MarginaliaQuote("I have always imagined that Paradise will be a kind of library.", "Jorge Luis Borges"),
         MarginaliaQuote("A book must be the axe for the frozen sea inside us.", "Franz Kafka"),
         MarginaliaQuote("Brevity is the soul of wit.", "William Shakespeare"),
-        MarginaliaQuote("Cowards die many times before their death.", "William Shakespeare"),
+        MarginaliaQuote("Cowards die many times before their deaths.", "William Shakespeare"),
         MarginaliaQuote("No man is an island entire of itself.", "John Donne"),
         MarginaliaQuote("A thing of beauty is a joy for ever.", "John Keats"),
         MarginaliaQuote("If winter comes, can spring be far behind?", "Percy Bysshe Shelley"),
@@ -181,6 +181,33 @@ object MarginaliaQuotes {
         MarginaliaQuote("The soil is the great connector of lives.", "Wendell Berry"),
         MarginaliaQuote("Brevity is the sister of talent.", "Anton Chekhov"),
         MarginaliaQuote("If I have seen further it is by standing on the shoulders of giants.", "Isaac Newton"),
+        MarginaliaQuote("Tôi viết cuốn sách này không dành cho trẻ em. Tôi viết cho những ai từng là trẻ em.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Càng lớn tuổi, con người ta càng nói ít đi. Họ nghĩ nhiều hơn.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Khóc, đôi khi là một kiểu cười. Và ngược lại.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Nhiều người sợ nỗi buồn. Nhưng tôi không sợ, tôi chỉ sợ một cuộc sống không buồn, không vui, nói chung là nhạt nhẽo.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Thỉnh thoảng tắm mình trong dòng sông trong trẻo của tuổi thơ sẽ giúp bạn gột rửa những bụi bặm của thế giới người lớn một cách diệu kỳ.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Có hai con mèo ngồi bên cửa sổ. Một con ngồi yên, một con đổi chỗ.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Điều quan trọng nhất của tình yêu không phải là am hiểu mà là cảm nhận.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Ngồi im trong gió nghe đêm rớt.\nChợt thấy hoa vàng trên cỏ xanh.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Con người ta khóc cũng giống như trời mưa. Chỉ khi nào hết nước thì trời mới thôi mưa và chúng ta mới thôi khóc.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Hai bàn tay của ta giống như những người bạn thân, luôn chia sẻ với ta mọi vui buồn trong cuộc sống.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Tình bạn là mảnh đất phù hợp nhất để tình yêu gieo xuống hạt giống của mình.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Đi tìm tình yêu cũng phiêu lưu như tìm kho báu. Không thể biết trước cái sắp đào lên là những thỏi vàng hay chỉ là những mảnh bát vỡ.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Có những người sinh ra để ta yêu, nhưng không sinh ra để ta ở bên.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Với một trái tim tràn ngập yêu thương thì cuộc sống không bao giờ có cơ hội trở thành gánh nặng.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Có hai điều không thể bỏ lỡ trong cuộc sống: những chuyến xe cuối cùng và những người yêu ta thật lòng.", "Nguyễn Nhật Ánh"),
+        MarginaliaQuote("Sông không hiểu nổi mình\nSóng tìm ra tận bể", "Xuân Quỳnh"),
+        MarginaliaQuote("Chỉ có thuyền mới hiểu\nBiển mênh mông nhường nào", "Xuân Quỳnh"),
+        MarginaliaQuote("Ôi con sóng nhớ bờ\nNgày đêm không ngủ được", "Xuân Quỳnh"),
+        MarginaliaQuote("Lớp lớp mây cao đùn núi bạc\nChim nghiêng cánh nhỏ: bóng chiều sa", "Huy Cận"),
+        MarginaliaQuote("Sóng gợn tràng giang buồn điệp điệp\nCon thuyền xuôi mái nước song song", "Huy Cận"),
+        MarginaliaQuote("Mặt đất mông mênh, trời thẳm sâu\nCành tơ liễu nhỏ gợn niềm đau", "Huy Cận"),
+        MarginaliaQuote("Làm sao cắt nghĩa được tình yêu\nCó nghĩa gì đâu, một buổi chiều", "Xuân Diệu"),
+        MarginaliaQuote("Trái đất ba phần tư nước mắt\nĐi như giọt lệ hóa thân đi", "Xuân Diệu"),
+        MarginaliaQuote("Thưa rằng: ly biệt mai sau\nLà trùng ngộ giữa hương màu Nguyên Xuân.", "Bùi Giáng"),
+        MarginaliaQuote("Gió và tình yêu thổi\nTrên đất nước tôi", "Lưu Quang Vũ"),
+        MarginaliaQuote("Ai biết được một mai kia thế giới\nKhông còn mình, không có những mùa hoa...", "Lưu Quang Vũ"),
+        MarginaliaQuote("Sau những ngày đã đi từ sớm tinh mơ đến tối mịt mờ\nChúng ta chỉ cần một nơi để thuộc về...", "Nguyễn Phong Việt"),
     )
 }
 
@@ -281,6 +308,9 @@ object MarginaliaPaperLettering {
     /**
      * Handwriting for a Paper-style quote: the user's chosen hand where it can set the
      * text, Caveat when the user chose Print, Patrick as the next hand, else Print.
+     * Vietnamese quotes therefore stay in Dancing or Patrick (both bundled TTFs cover
+     * every Vietnamese code point in the corpus) and fall back to Patrick from
+     * Caveat, Reenie and Print, whose preferred hand lacks those glyphs.
      */
     fun forQuote(chosen: LetteringStyle, quoteText: String): LetteringStyle {
         val preferred = if (chosen == LetteringStyle.PRINT) LetteringStyle.CAVEAT else chosen
