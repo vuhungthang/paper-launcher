@@ -36,6 +36,7 @@ fun MarginaliaContent(
     look: PaperLook,
     lettering: LetteringStyle,
     compact: Boolean,
+    viewportHeightDp: Float,
     startPad: androidx.compose.ui.unit.Dp,
     endPad: androidx.compose.ui.unit.Dp,
     bottomInset: androidx.compose.ui.unit.Dp,
@@ -45,7 +46,17 @@ fun MarginaliaContent(
     // edge-alphabet, header tap/long-press and Back/Home gestures everywhere.
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val quoteMaxHeight = (maxHeight * MarginaliaLayoutPolicy.QUOTE_HEIGHT_FRACTION).coerceAtLeast(0.dp)
+        // This box fills the area below the header, so the header bottom is the
+        // viewport height minus this box's height. The block cap is derived from
+        // the bottom-third ceiling so header + spacers + block always ends above it.
+        val innerHeightDp = (maxHeight.value - bottomInset.value).coerceAtLeast(0f)
+        val headerBottomDp = (viewportHeightDp - maxHeight.value).coerceAtLeast(0f)
+        val quoteMaxHeight = MarginaliaLayoutPolicy.maxBlockHeightDp(
+            headerBottomDp = headerBottomDp,
+            viewportHeightDp = viewportHeightDp,
+            innerHeightDp = innerHeightDp,
+            compact = compact,
+        ).dp.coerceAtLeast(0.dp)
         val quoteStyle = marginaliaQuoteStyle(look, lettering, quote.text, compact)
         val attributionStyle = marginaliaAttributionStyle(look, compact)
         val attribution = MarginaliaQuotes.attributionForDisplay(quote)
@@ -73,7 +84,7 @@ fun MarginaliaContent(
                 .fillMaxSize()
                 .padding(start = startPad, end = endPad, bottom = bottomInset),
         ) {
-            Spacer(Modifier.weight(0.30f))
+            Spacer(Modifier.weight(MarginaliaLayoutPolicy.TOP_SPACER_WEIGHT))
             Column(Modifier.heightIn(max = quoteMaxHeight)) {
                 BasicText(
                     text = quote.text,
@@ -93,7 +104,7 @@ fun MarginaliaContent(
                     )
                 }
             }
-            Spacer(Modifier.weight(0.70f))
+            Spacer(Modifier.weight(1f - MarginaliaLayoutPolicy.TOP_SPACER_WEIGHT))
         }
     }
 }

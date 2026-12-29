@@ -144,6 +144,9 @@ class MarginaliaBuiltInQuotesTest {
             "Whoever is happy will make others happy too",
             "soul would have no rainbow",
             "Everything has beauty, but not everyone sees it",
+            "were seen dancing were thought to be insane",
+            "and sings when the dawn is still dark",
+            "Do not seek to follow in the footsteps of the wise",
         )
         for (quote in MarginaliaQuotes.BUILT_IN) {
             for (phrase in banned) {
@@ -263,27 +266,67 @@ class MarginaliaQuoteEditingTest {
 
     @Test
     fun standardScreenQuoteBlockStaysAboveBottomThird() {
-        // DG repro: 412x915.6dp Mono screen, ~38.4dp quote lines (30sp x 1.28), attribution
-        // 16sp x 1.14 line plus 14dp gap reserved. The old 0.45/8-line budget allowed 7 lines.
-        val remainingDp = 671.6f
-        val available = remainingDp * MarginaliaLayoutPolicy.QUOTE_HEIGHT_FRACTION
+        // DG end-to-end repro: 412x915.6dp Mono screen, 24dp bottom inset,
+        // headerBottom 244.8, inner height 646.8 (915.6 - 244.8 - 24). The quote
+        // block bottom must finish at or above the 610.4dp bottom-third ceiling
+        // even for a max-line custom quote with attribution.
+        val viewportHeightDp = 915.6f
+        val headerBottomDp = 244.8f
+        val innerHeightDp = 646.8f
+        val ceilingDp = MarginaliaLayoutPolicy.bottomThirdCeilingDp(viewportHeightDp)
+        assertEquals(610.4f, ceilingDp, 0.01f)
+        val maxBlockHeightDp = MarginaliaLayoutPolicy.maxBlockHeightDp(
+            headerBottomDp = headerBottomDp,
+            viewportHeightDp = viewportHeightDp,
+            innerHeightDp = innerHeightDp,
+            compact = false,
+        )
+        // A block using the full allowance lands exactly on the ceiling.
+        assertEquals(
+            ceilingDp,
+            MarginaliaLayoutPolicy.blockBottomDp(headerBottomDp, innerHeightDp, maxBlockHeightDp),
+            0.01f,
+        )
+        // Mono metrics: 30sp quote at 1.28 line height, 16sp attribution + 14dp gap.
         val lineHeightDp = 38.4f
         val attributionReservedDp = 18.2f + 14f
         val lines = MarginaliaLayoutPolicy.quoteMaxLines(
-            availableHeightDp = available,
+            availableHeightDp = maxBlockHeightDp,
             quoteLineHeightDp = lineHeightDp,
             attributionReservedDp = attributionReservedDp,
         )
-        assertEquals(6, lines)
+        assertEquals(5, lines)
         val blockHeightDp = lines * lineHeightDp + attributionReservedDp
-        assertTrue(blockHeightDp <= available)
+        assertTrue(blockHeightDp <= maxBlockHeightDp)
+        val blockBottomDp = MarginaliaLayoutPolicy.blockBottomDp(
+            headerBottomDp = headerBottomDp,
+            innerHeightDp = innerHeightDp,
+            blockHeightDp = blockHeightDp,
+        )
+        assertEquals(
+            headerBottomDp + 0.30f * (innerHeightDp - blockHeightDp) + blockHeightDp,
+            blockBottomDp,
+            0.01f,
+        )
+        assertTrue("block bottom $blockBottomDp must be <= ceiling $ceilingDp", blockBottomDp <= ceilingDp)
         // At 200% font scale the line budget shrinks instead of overflowing.
         assertTrue(
             MarginaliaLayoutPolicy.quoteMaxLines(
-                availableHeightDp = available,
+                availableHeightDp = maxBlockHeightDp,
                 quoteLineHeightDp = lineHeightDp * 2f,
                 attributionReservedDp = attributionReservedDp * 2f,
             ) < lines,
+        )
+        // Compact screens keep the plain fraction cap (no ceiling guarantee needed there).
+        assertEquals(
+            innerHeightDp * MarginaliaLayoutPolicy.QUOTE_HEIGHT_FRACTION,
+            MarginaliaLayoutPolicy.maxBlockHeightDp(
+                headerBottomDp = headerBottomDp,
+                viewportHeightDp = viewportHeightDp,
+                innerHeightDp = innerHeightDp,
+                compact = true,
+            ),
+            0.01f,
         )
     }
 
@@ -298,6 +341,16 @@ class MarginaliaQuoteEditingTest {
         )
         assertNull(MarginaliaQuotes.attributionForDisplay(MarginaliaQuote("Text.", "\uFEFF")))
         assertTrue(!MarginaliaQuotes.hasVisibleText("\u200B\uFEFF"))
+        // Invisible fillers whose Unicode type is not FORMAT are also rejected.
+        assertTrue(!MarginaliaQuotes.hasVisibleText("\u034F"))
+        assertTrue(!MarginaliaQuotes.hasVisibleText("\u3164"))
+        assertTrue(!MarginaliaQuotes.hasVisibleText("\u115F\u1160\uFFA0\u2800"))
+        assertNull(MarginaliaQuotes.normalize("\u034F\u3164", null))
+        assertEquals(
+            MarginaliaQuote("A quiet sentence."),
+            MarginaliaQuotes.normalize("A quiet sentence.", "\u3164"),
+        )
+        assertTrue(MarginaliaQuotes.hasVisibleText("x\u034F"))
         assertTrue(MarginaliaQuotes.hasVisibleText("x"))
         // An emoji joined by zero-width joiners is still visible text.
         assertTrue(MarginaliaQuotes.hasVisibleText("👨‍👩‍👧"))

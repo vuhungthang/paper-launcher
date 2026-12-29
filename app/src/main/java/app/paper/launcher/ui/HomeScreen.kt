@@ -77,6 +77,7 @@ fun HomeScreen(
     val insets = rememberInsets()
     val layoutDirection = LocalLayoutDirection.current
     BoxWithConstraints(modifier.fillMaxSize()) {
+        val viewportHeightDp = maxHeight.value
         val compactHeight = maxHeight < 600.dp
         val topPad = if (compactHeight) insets.top + 3.dp else maxOf(128.2.dp, insets.top + 48.dp)
         val startPad = HomeMetrics.LEFT_MARGIN_DP.dp + insets.start
@@ -255,6 +256,7 @@ fun HomeScreen(
                         look = look,
                         lettering = lettering,
                         compact = compactHeight,
+                        viewportHeightDp = viewportHeightDp,
                         startPad = startPad,
                         endPad = endPad,
                         bottomInset = insets.bottom,

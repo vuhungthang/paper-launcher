@@ -54,7 +54,12 @@ object MarginaliaQuotes {
         data class Rejected(val error: AddError) : AddOutcome
     }
 
-    /** True when [text] holds at least one visible character (not whitespace/format/control only). */
+    // Invisible filler code points whose Unicode type is not FORMAT (marks, letters,
+    // symbols or spacers that render as blank): combining grapheme joiner, Hangul
+    // fillers/jamo fillers, halfwidth filler, and the blank Braille cell.
+    private val INVISIBLE_FILLERS = intArrayOf(0x034F, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800)
+
+    /** True when [text] holds at least one visible character (not whitespace/format/filler only). */
     fun hasVisibleText(text: String): Boolean {
         var index = 0
         while (index < text.length) {
@@ -62,7 +67,8 @@ object MarginaliaQuotes {
             val type = Character.getType(codePoint)
             if (!Character.isWhitespace(codePoint) &&
                 type != Character.FORMAT.toInt() &&
-                type != Character.CONTROL.toInt()
+                type != Character.CONTROL.toInt() &&
+                codePoint !in INVISIBLE_FILLERS
             ) {
                 return true
             }
@@ -121,7 +127,7 @@ object MarginaliaQuotes {
         MarginaliaQuote("Nature does not hurry, yet everything is accomplished.", "Laozi"),
         MarginaliaQuote("It is not things that upset us, but our opinions about things.", "Epictetus"),
         MarginaliaQuote("He who has a why to live for can bear almost any how.", "Friedrich Nietzsche"),
-        MarginaliaQuote("And those who were seen dancing were thought to be insane by those who could not hear the music.", "Friedrich Nietzsche"),
+        MarginaliaQuote("We are all in the gutter, but some of us are looking at the stars.", "Oscar Wilde"),
         MarginaliaQuote("The unexamined life is not worth living.", "Socrates"),
         MarginaliaQuote("Death is nothing to us, since when we exist death is not present, and when death is present then we do not exist.", "Epicurus"),
         MarginaliaQuote("Happiness depends upon ourselves.", "Aristotle"),
@@ -157,8 +163,8 @@ object MarginaliaQuotes {
         MarginaliaQuote("If the doors of perception were cleansed every thing would appear to man as it is, infinite.", "William Blake"),
         MarginaliaQuote("The world is too much with us.", "William Wordsworth"),
         MarginaliaQuote("Work is love made visible.", "Kahlil Gibran"),
-        MarginaliaQuote("Faith is the bird that feels the light and sings when the dawn is still dark.", "Rabindranath Tagore"),
-        MarginaliaQuote("Do not seek to follow in the footsteps of the wise. Seek what they sought.", "Matsuo Basho"),
+        MarginaliaQuote("Glory be to God for dappled things.", "Gerard Manley Hopkins"),
+        MarginaliaQuote("I am large, I contain multitudes.", "Walt Whitman"),
         MarginaliaQuote("Someday, perhaps, it will be pleasing to remember even these things.", "Virgil"),
         MarginaliaQuote("Difficulties strengthen the mind, as labor does the body.", "Seneca"),
         MarginaliaQuote("The soul becomes dyed with the color of its thoughts.", "Marcus Aurelius"),
@@ -212,6 +218,47 @@ object MarginaliaLayoutPolicy {
 
     /** Fraction of the below-header area the quote+attribution block may occupy. */
     const val QUOTE_HEIGHT_FRACTION = 0.40f
+
+    /** Share of the leftover height given to the spacer above the quote block. */
+    const val TOP_SPACER_WEIGHT = 0.30f
+
+    /** The bottom-third ceiling: the quote block must finish at or above this height. */
+    fun bottomThirdCeilingDp(viewportHeightDp: Float): Float = viewportHeightDp * 2f / 3f
+
+    /**
+     * Absolute bottom of a quote block of [blockHeightDp] placed with the weighted
+     * spacers in an inner area of [innerHeightDp] starting at [headerBottomDp].
+     */
+    fun blockBottomDp(
+        headerBottomDp: Float,
+        innerHeightDp: Float,
+        blockHeightDp: Float,
+    ): Float {
+        val leftover = (innerHeightDp - blockHeightDp).coerceAtLeast(0f)
+        return headerBottomDp + TOP_SPACER_WEIGHT * leftover + blockHeightDp
+    }
+
+    /**
+     * Largest quote-block height whose bottom stays at or above the bottom-third
+     * ceiling on non-compact screens: with the weighted spacers, the block bottom is
+     * `headerBottom + TOP_SPACER_WEIGHT * (inner - block) + block`, which reaches the
+     * ceiling exactly at this height. Falls back to the plain fraction cap on compact
+     * screens, or when the ceiling leaves no room below the header.
+     */
+    fun maxBlockHeightDp(
+        headerBottomDp: Float,
+        viewportHeightDp: Float,
+        innerHeightDp: Float,
+        compact: Boolean,
+    ): Float {
+        val fractionCap = innerHeightDp * QUOTE_HEIGHT_FRACTION
+        if (compact || innerHeightDp <= 0f || viewportHeightDp <= 0f) return fractionCap
+        val ceilingCap = (
+            bottomThirdCeilingDp(viewportHeightDp) - headerBottomDp -
+                TOP_SPACER_WEIGHT * innerHeightDp
+            ) / (1f - TOP_SPACER_WEIGHT)
+        return if (ceilingCap > 0f) minOf(fractionCap, ceilingCap) else fractionCap
+    }
 
     /**
      * Line budget for the quote inside its capped block, reserving room for the
