@@ -2,6 +2,8 @@ package app.paper.launcher
 
 import app.paper.launcher.core.HomeMode
 import app.paper.launcher.core.HomeModePolicy
+import app.paper.launcher.core.LetteringPolicy
+import app.paper.launcher.core.LetteringRole
 import app.paper.launcher.core.LetteringStyle
 import app.paper.launcher.core.MarginaliaLayoutPolicy
 import app.paper.launcher.core.MarginaliaPaperLettering
@@ -9,6 +11,8 @@ import app.paper.launcher.core.MarginaliaQuote
 import app.paper.launcher.core.MarginaliaQuoteCodec
 import app.paper.launcher.core.MarginaliaQuotes
 import app.paper.launcher.core.MarginaliaSelection
+import java.io.File
+import java.nio.ByteBuffer
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -431,6 +435,184 @@ class MarginaliaPaperLetteringTest {
         assertEquals(
             LetteringStyle.PRINT,
             MarginaliaPaperLettering.forQuote(LetteringStyle.CAVEAT, "中文"),
+        )
+    }
+}
+
+/**
+ * Minimal TTF reader (cmap format 4 + hmtx advances) so built-in fit can be checked
+ * against the real bundled font glyph widths on the JVM, without Android resources.
+ */
+private class TtfAdvances(file: File) {
+    private val buffer: ByteBuffer = ByteBuffer.wrap(file.readBytes())
+    private val unitsPerEm: Int
+    private val advances: IntArray
+    private val segCount: Int
+    private val endCodeOffset: Int
+    private val startCodeOffset: Int
+    private val idDeltaOffset: Int
+    private val idRangeOffsetOffset: Int
+    private val cmapOffset: Int
+
+    init {
+        val tables = HashMap<String, Int>()
+        val numTables = u16(4)
+        for (i in 0 until numTables) {
+            val record = 12 + i * 16
+            val tag = String(buffer.array(), record, 4, Charsets.US_ASCII)
+            tables[tag] = u32(record + 8)
+        }
+        unitsPerEm = u16(tables.getValue("head") + 18)
+        val numGlyphs = u16(tables.getValue("maxp") + 4)
+        val numberOfHMetrics = u16(tables.getValue("hhea") + 34)
+        val hmtxOffset = tables.getValue("hmtx")
+        advances = IntArray(numGlyphs)
+        var lastAdvance = 0
+        for (glyph in 0 until numGlyphs) {
+            if (glyph < numberOfHMetrics) {
+                lastAdvance = u16(hmtxOffset + glyph * 4)
+            }
+            advances[glyph] = lastAdvance
+        }
+        val cmapTableOffset = tables.getValue("cmap")
+        val numCmapTables = u16(cmapTableOffset + 2)
+        var chosenOffset = -1
+        var fallbackOffset = -1
+        for (i in 0 until numCmapTables) {
+            val record = cmapTableOffset + 4 + i * 8
+            val platformId = u16(record)
+            val encodingId = u16(record + 2)
+            val subtableOffset = cmapTableOffset + u32(record + 4)
+            if (u16(subtableOffset) != 4) continue
+            if (fallbackOffset < 0) fallbackOffset = subtableOffset
+            if ((platformId == 3 && encodingId == 1) || (platformId == 0 && encodingId == 3)) {
+                chosenOffset = subtableOffset
+                break
+            }
+        }
+        val subtable = if (chosenOffset >= 0) chosenOffset else fallbackOffset
+        require(subtable >= 0) { "No format 4 cmap subtable in ${file.name}" }
+        cmapOffset = subtable
+        segCount = u16(cmapOffset + 6) / 2
+        endCodeOffset = cmapOffset + 14
+        startCodeOffset = endCodeOffset + segCount * 2 + 2
+        idDeltaOffset = startCodeOffset + segCount * 2
+        idRangeOffsetOffset = idDeltaOffset + segCount * 2
+    }
+
+    private fun u16(offset: Int): Int = buffer.getShort(offset).toInt() and 0xFFFF
+
+    private fun u32(offset: Int): Int = buffer.getInt(offset)
+
+    private fun glyphId(codePoint: Int): Int {
+        if (codePoint > 0xFFFF) return 0
+        var segment = 0
+        while (segment < segCount && u16(endCodeOffset + segment * 2) < codePoint) segment++
+        if (segment >= segCount) return 0
+        val startCode = u16(startCodeOffset + segment * 2)
+        if (codePoint < startCode) return 0
+        val delta = buffer.getShort(idDeltaOffset + segment * 2).toInt()
+        val rangeOffset = u16(idRangeOffsetOffset + segment * 2)
+        if (rangeOffset == 0) return (codePoint + delta) and 0xFFFF
+        val glyphArrayOffset =
+            idRangeOffsetOffset + segment * 2 + rangeOffset + (codePoint - startCode) * 2
+        val glyphValue = u16(glyphArrayOffset)
+        return if (glyphValue == 0) 0 else (glyphValue + delta) and 0xFFFF
+    }
+
+    fun advanceDp(codePoint: Int, fontSizeSp: Float): Float =
+        advances[glyphId(codePoint)] * fontSizeSp / unitsPerEm
+
+    fun textWidthDp(text: String, fontSizeSp: Float): Float {
+        var width = 0f
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            width += advanceDp(codePoint, fontSizeSp)
+            index += Character.charCount(codePoint)
+        }
+        return width
+    }
+
+    fun wrapLines(text: String, fontSizeSp: Float, widthDp: Float): Int {
+        if (textWidthDp(text, fontSizeSp) <= widthDp) return 1
+        val spaceWidth = advanceDp(' '.code, fontSizeSp)
+        var lines = 1
+        var currentWidth = 0f
+        for (word in text.split(" ")) {
+            val wordWidth = textWidthDp(word, fontSizeSp)
+            currentWidth = when {
+                currentWidth == 0f -> wordWidth
+                currentWidth + spaceWidth + wordWidth <= widthDp -> currentWidth + spaceWidth + wordWidth
+                else -> {
+                    lines++
+                    wordWidth
+                }
+            }
+        }
+        return lines
+    }
+}
+
+class MarginaliaBuiltInFitTest {
+    private data class FontSpec(val label: String, val fileName: String, val fontSizeSp: Float)
+
+    private fun bundledFont(fileName: String): File {
+        val candidates = listOf(
+            File("src/main/res/font/$fileName"),
+            File("app/src/main/res/font/$fileName"),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("Bundled font not found for test: $fileName (searched $candidates)")
+    }
+
+    private fun paperSpec(label: String, fileName: String, style: LetteringStyle): FontSpec =
+        FontSpec(label, fileName, 28f * LetteringPolicy.scale(style, LetteringRole.WORD))
+
+    @Test
+    fun everyBuiltInQuoteFitsFourLinesInEveryFont() {
+        val specs = listOf(
+            paperSpec("Caveat", "caveat_wght.ttf", LetteringStyle.CAVEAT),
+            paperSpec("Dancing", "dancing_script_wght.ttf", LetteringStyle.DANCING),
+            paperSpec("Patrick", "patrick_hand_regular.ttf", LetteringStyle.PATRICK),
+            paperSpec("Reenie", "reenie_beanie.ttf", LetteringStyle.REENIE),
+            FontSpec("NewsreaderMono", "newsreader_400.ttf", 30f),
+        )
+        val fonts = specs.associate { it.label to TtfAdvances(bundledFont(it.fileName)) }
+        // Calibration against widths measured from the same TTFs (dp at effective size),
+        // so a broken cmap/hmtx parse cannot silently pass the wrap checks below.
+        val caveat = fonts.getValue("Caveat")
+        val caveatSize = specs.first { it.label == "Caveat" }.fontSizeSp
+        assertEquals(258.27f, caveat.textWidthDp("Death is nothing to us.", caveatSize), 0.75f)
+        val dancing = fonts.getValue("Dancing")
+        val dancingSize = specs.first { it.label == "Dancing" }.fontSizeSp
+        assertEquals(277.59f, dancing.textWidthDp("Death is nothing to us.", dancingSize), 0.75f)
+        val mono = fonts.getValue("NewsreaderMono")
+        assertEquals(
+            538.02f,
+            mono.textWidthDp("Pay attention. Be astonished. Tell about it.", 30f),
+            0.75f,
+        )
+
+        // 412dp screen minus the home left margin (36.6) and end padding (60).
+        val availableWidthDp = 315.4f
+        // Comfort margin: quotes must still fit at 92% of the available width.
+        val comfortWidthDp = availableWidthDp * 0.92f
+        val failures = ArrayList<String>()
+        for (quote in MarginaliaQuotes.BUILT_IN) {
+            for (spec in specs) {
+                val font = fonts.getValue(spec.label)
+                val atFullWidth = font.wrapLines(quote.text, spec.fontSizeSp, availableWidthDp)
+                val atComfortWidth = font.wrapLines(quote.text, spec.fontSizeSp, comfortWidthDp)
+                if (atFullWidth > 4 || atComfortWidth > 4) {
+                    failures += "${spec.label}: ${atFullWidth}/${atComfortWidth} lines for " +
+                        "\"${quote.text}\" (${quote.attribution})"
+                }
+            }
+        }
+        assertTrue(
+            "Built-ins exceeding 4 lines:\n" + failures.joinToString("\n"),
+            failures.isEmpty(),
         )
     }
 }
