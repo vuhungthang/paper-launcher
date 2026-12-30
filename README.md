@@ -3,9 +3,9 @@ Paper is a calm, text-only Android home screen: the date, a small handwritten ma
 
 | Mono, light | Mono, dark | Paper, light | Paper, dark |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home-mono-light.png" width="200" alt="Home screen in Mono light with the date Sunday, December 27, a handwritten mark and six favorite apps."> | <img src="docs/screenshots/home-mono-dark.png" width="200" alt="Home screen in Mono dark with the date Sunday, December 27, a handwritten mark and six favorite apps."> | <img src="docs/screenshots/home-paper-light.png" width="200" alt="Home screen in Paper light with the date Sunday, December 27, a handwritten mark and six favorite apps."> | <img src="docs/screenshots/home-paper-dark.png" width="200" alt="Home screen in Paper dark with the date Sunday, December 27, a handwritten mark and six favorite apps."> |
+| <img src="docs/screenshots/home-mono-light.png" width="200" alt="Home screen in Mono light with the date Tuesday, December 29, a handwritten mark and six favorite apps."> | <img src="docs/screenshots/home-mono-dark.png" width="200" alt="Home screen in Mono dark with the date Tuesday, December 29, a handwritten mark and six favorite apps."> | <img src="docs/screenshots/home-paper-light.png" width="200" alt="Home screen in Paper light with the date Tuesday, December 29, a handwritten mark and six favorite apps."> | <img src="docs/screenshots/home-paper-dark.png" width="200" alt="Home screen in Paper dark with the date Tuesday, December 29, a handwritten mark and six favorite apps."> |
 
-Screenshots are untouched captures from version 1.1 on an Android emulator (the small satellite icon in the status bar comes from the emulator).
+Screenshots are untouched captures from version 1.4 on an Android emulator with System UI demo mode enabled.
 
 ## Why
 
@@ -29,9 +29,13 @@ Detailed behavior and code references are in [the details document](docs/details
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/home-handwriting-patrick.png" width="200" alt="Home screen in Paper light with the date in Patrick Hand and app names in Inter."> | <img src="docs/screenshots/home-handwriting-dancing.png" width="200" alt="Home screen in Paper light with the date in Dancing Script and app names in Inter."> | <img src="docs/screenshots/home-handwriting-caveat.png" width="200" alt="Home screen in Paper light with the date in Caveat and app names in Inter."> | <img src="docs/screenshots/home-handwriting-reenie.png" width="200" alt="Home screen in Paper light with the date in Reenie Beanie and app names in Inter."> |
 
-| All apps | Home options | Digital clock, Week calendar |
+| All apps | Digital clock, Week calendar | Marginalia |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/all-apps-paper.png" width="250" alt="All apps in Paper light with a compact date, search field and apps grouped under letters C to G."> | <img src="docs/screenshots/settings-lettering.png" width="250" alt="Home options in Paper light showing style, clock, calendar, lettering and favorites controls."> | <img src="docs/screenshots/home-clock-calendar.png" width="250" alt="Home in Paper light with a digital clock, a week calendar and today underlined."> |
+| <img src="docs/screenshots/all-apps-paper.png" width="250" alt="All apps in Paper light with a compact date, search field and apps grouped under letters C to G."> | <img src="docs/screenshots/home-clock-calendar.png" width="250" alt="Home in Paper light with a digital clock, a week calendar and today underlined."> | <img src="docs/screenshots/home-marginalia-paper.png" width="250" alt="Home in Paper light in Marginalia mode showing the daily quote by Simone Weil."> |
+
+| Settings (Book Index) | Quotes chapter |
+|:---:|:---:|
+| <img src="docs/screenshots/settings-book-index.png" width="250" alt="Book Index Settings cover in Paper light with summary rows for Home, Quotes, Appearance and Header."> | <img src="docs/screenshots/settings-quotes.png" width="250" alt="Quotes chapter in Paper light showing today's quote card, Next quote button and custom quote fields."> |
 
 ## How it was made
 
